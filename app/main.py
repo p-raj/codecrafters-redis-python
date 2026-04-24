@@ -1,31 +1,41 @@
-import socket  # noqa: F401
+import asyncio
 
-
-def main():
-    # You can use print statements as follows for debugging, they'll be visible when running tests.
-    print("Logs from your program will appear here!")
-
-    # Uncomment the code below to pass the first stage
-    #
-    server_socket = socket.create_server(("localhost", 6379), reuse_port=True)
+async def client_connected(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter
+) -> None:
     while True:
-        conn, addr = server_socket.accept() # wait for client
-        with conn:
-            while True:
-                data = conn.recv(1024)
-                if not data:
-                    break
-                resp = _message_handler(data)
-                print(f"{data} | {resp}")
-                conn.sendall(resp)
+        data = await reader.read(1024)
+        if not data:
+            print("Client Disconnected")
+            break
+        print(f"{data=}")
+        response = _message_handler(data)
+        
+        if response is not None:
+            writer.write(response)
+            await writer.drain()
+
+    writer.close()
+    await writer.wait_closed()
 
 
-def _message_handler(msg: bytes):
-    if msg == b'*1\r\n$4\r\nPING\r\n':
-        return _handle_pong()
+def _message_handler(msg: bytes) -> bytes | None:
+    if b"PING" in msg:
+        return b"+PONG\r\n"
+    return None
 
-def _handle_pong():
-    return b"+PONG\r\n"
+
+async def main() -> None:
+    server = await asyncio.start_server(
+        client_connected,
+        host="localhost",
+        port=6379,
+    )
+
+    async with server:
+        await server.serve_forever()
+
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
