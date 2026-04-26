@@ -1,6 +1,5 @@
 import io
 
-import typing
 from typing import Union, Any, Optional
 from collections import namedtuple
 
@@ -17,7 +16,7 @@ class RespParser:
         if isinstance(bstr, bytes):
             bstr = io.BytesIO(bstr)
         if not isinstance(bstr, io.BytesIO):
-            raise NotImplemented
+            raise NotImplementedError
         self.bstr = bstr
 
     def parse(self) -> Any:
@@ -41,7 +40,7 @@ class RespParser:
             # ... and more
         }
         if first_byte not in map_:
-            raise NotImplemented
+            raise NotImplementedError
         return map_[first_byte]
 
     def handle_simple_strings(self, payload: io.BytesIO):
@@ -64,7 +63,7 @@ class RespParser:
         return float(payload.readline().rstrip(self.CR))
 
     def handle_big_nums(self, payload: io.BytesIO):
-        return payload.readline().rstrip(self.CR)
+        return int(payload.readline().rstrip(self.CR))
 
     def handle_arrays(self, payload: io.BytesIO):
         size = int(payload.readline().rstrip(self.CR))
@@ -90,17 +89,20 @@ class RespEncoder:
         self.buffer = io.BytesIO()
         self.buffer.seek(0)
 
-    def encode(self, payload):
+    def encode(self, payload, hint=None):
         self.data = payload
-        self._encode(self.data)
+        self._encode(self.data, hint)
         return self.buffer.getvalue()
 
-    def _encode(self, data):
+    def _encode(self, data, hint=None):
         if isinstance(data, str):
             data = data.encode('utf-8')
 
         if isinstance(data, bytes):
-            _s = f'${len(data)}\r\n{data.decode()}\r\n'
+            if hint == "simple":
+                _s = f'+{data.decode()}\r\n'
+            else:
+                _s = f'${len(data)}\r\n{data.decode()}\r\n'
             self.buffer.write(_s.encode())
         elif isinstance(data, int):
             _s = ':%s\r\n' % data
@@ -122,31 +124,4 @@ class RespEncoder:
         elif data is None:
             self.buffer.write(b'$-1\r\n')
         else:
-            raise CommandError('unrecognized type: %s' % type(data))
-
-if __name__ == "__main__":
-    # test = b"+OK\r\n"
-    # test = b"+-Error message\r\n"
-    # test = b":0\r\n"
-    # test = b"$0\r\n\r\n"
-    # test = b"$-1\r\n"
-    # test = b"$5\r\nhello\r\n"
-    # test = b"*3\r\n:1\r\n:2\r\n:3\r\n"
-    test = b"*5\r\n:1\r\n:2\r\n:3\r\n:4\r\n$5\r\nhello\r\n"
-    # test = b'*2\r\n$4\r\nECHO\r\n$10\r\nstrawberry\r\n'
-    # test = b"*2\r\n*3\r\n:1\r\n:2\r\n:3\r\n*2\r\n+Hello\r\n-World\r\n"
-    # test = b"%2\r\n+first\r\n:1\r\n+second\r\n:2\r\n"
-    # test = b"*2\r\n*1\r\n+OK\r\n+DONE\r\n"
-    # test = b"*2\r\n$4\r\nECHO\r\n"
-    # test = b"$5\r\nhello\r\n"
-    parser = RespParser()
-    parser.feed(test)
-    msg = parser.parse()
-    print(msg)
-    # msgs => [['ECHO', b'hello']]
-
-    encoder = RespEncoder()
-    resp = encoder.encode(msg)
-    print(resp, resp == test)
-
-    # resp => b"$5\r\nhello\r\n"
+            raise NotImplementedError
