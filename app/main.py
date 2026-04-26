@@ -177,22 +177,25 @@ def _resp_protocol(payload: bytes, kv: dict):
         if ex == b'PX':
             timeout = timeout / 1000
         now = time.time()
-        ttl = now + timeout if ex else -1
+        ttl = int(now + timeout) if ex else -1
         kv[k] = {
             'value': v,
-            'ttl': ttl
+            'ttl': ttl,
+            '_ex': ex
         }
         encoder = RespEncoder()
         return encoder.encode('OK', hint="simple")
     if isinstance(msg, list) and msg[0].upper() == b'GET':
         k = msg[1]
         v = kv.get(k)
+        now = int(time.time())
+        print(kv)
         encoder = RespEncoder()
         if not v:
             return encoder.encode(v)
         else:
-            now = time.time()
             ttl = v.get('ttl')
+            print(now, ttl, ttl >= now)
             if ttl == -1 or (ttl >= now):
                 return encoder.encode(v['value'])
             else:
