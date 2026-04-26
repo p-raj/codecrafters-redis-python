@@ -216,6 +216,16 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
         encoder = RespEncoder()
         return encoder.encode(len(kv[lname]))
 
+    if isinstance(msg, list) and msg[0].upper() == b'LRANGE':
+        lname = msg[1]
+        start = int(msg[2].decode())
+        end = int(msg[3].decode())
+        larr = kv.get(lname)
+        if not larr or start >= len(larr):
+            return RespEncoder().encode([])
+        else:
+            end = len(larr) if end >= len(larr) else end
+            return RespEncoder().encode(larr[start:end+1])
 
 def _message_handler(msg: bytes, kv: dict, now: float) -> bytes | None:
     if b"PING" in msg:
