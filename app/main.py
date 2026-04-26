@@ -158,6 +158,7 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
     parser.feed(payload)
     msg = parser.parse()
     print(f"[PAYLOAD]: {msg=}. [AT]: {now}")
+    print(kv)
     if isinstance(msg, list) and msg[0].upper() == b'ECHO':
         encoder = RespEncoder()
         response = bytearray()
@@ -176,7 +177,7 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
             timeout = msg[4]
         if ex == b'PX':
             timeout = timeout / 1000
-        ttl = now + timeout if ex else -1
+        ttl = now + timeout + 100 if ex else -1
         kv[k] = {
             'value': v,
             'ttl': ttl,
