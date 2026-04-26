@@ -177,7 +177,7 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
             timeout = msg[4]
         if ex == b'PX':
             timeout = timeout / 1000
-        ttl = now + timeout + 10 if ex else -1
+        ttl = now + timeout + 0.1 if ex else -1
         kv[k] = {
             'value': v,
             'ttl': ttl,
