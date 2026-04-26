@@ -4,6 +4,7 @@ import io
 from typing import Union, Any, Optional
 from collections import namedtuple
 from functools import partial
+import time
 
 Error = namedtuple('Error', ('message',))
 
@@ -164,16 +165,38 @@ def _resp_protocol(payload: bytes, kv: dict):
             response.extend(encoder.encode(m.decode()))
         return bytes(response)
     if isinstance(msg, list) and msg[0].upper() == b'SET':
+        # SET mykey value EX 10
         k = msg[1]
         v = msg[2]
-        kv[k] = v
+        ex = None
+        timeout = -1
+        if len(msg) > 4:
+            ex = msg[3]
+        if len(msg) > 5:
+            timeout = msg[4]
+        if ex == b'PX':
+            timeout = timeout / 1000
+        now = time.time()
+        ttl = now + timeout if ex else -1
+        kv[k] = {
+            'value': v,
+            'ttl': ttl
+        }
         encoder = RespEncoder()
         return encoder.encode('OK', hint="simple")
     if isinstance(msg, list) and msg[0].upper() == b'GET':
         k = msg[1]
         v = kv.get(k)
         encoder = RespEncoder()
-        return encoder.encode(v)
+        if not v:
+            return encoder.encode(v)
+        else:
+            now = time.time()
+            ttl = v.get('ttl')
+            if ttl == -1 or (ttl >= now):
+                return encoder.encode(v['value'])
+            else:
+                return encoder.encode(None)
 
 def _message_handler(msg: bytes, kv: dict) -> bytes | None:
     if b"PING" in msg:
