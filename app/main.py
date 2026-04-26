@@ -202,17 +202,27 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
             else:
                 return encoder.encode(None)
 
-    if isinstance(msg, list) and msg[0].upper() == b'RPUSH':
+    if isinstance(msg, list) and msg[0].upper() in (b'RPUSH', b'LPUSH'):
+        rev_ = msg[0].upper() == b'LPUSH'
         lname = msg[1]
-        larr = kv.get(lname)
+        larr = kv.get(lname, [])
         if not larr:
-            kv[lname] = []
+            kv[lname] = larr
         count_vals = len(msg) - 2
         i = 2
+        vals = []
         while count_vals:
-            kv[lname].append(msg[i])
+            vals.append(msg[i])
             count_vals -= 1
             i += 1
+        if rev_:
+            vals.reverse()
+            vals.extend(larr)
+            kv[lname] = vals
+        else:
+            larr.extend(vals)
+            kv[lname] = larr
+
         encoder = RespEncoder()
         return encoder.encode(len(kv[lname]))
 
