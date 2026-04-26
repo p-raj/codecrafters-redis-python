@@ -3,7 +3,7 @@ from functools import partial
 import time
 
 from .resp import RespParser, RespEncoder
-from .cmd import setk, getk, push, lrange
+from .cmd import setk, getk, push, lrange, pop
 
 async def client_connected(
     kv: dict,
@@ -71,26 +71,9 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
         return RespEncoder().encode(len(larr))
 
     if isinstance(msg, list) and msg[0].upper() == b'LPOP':
-        lname = msg[1]
-        larr = kv.get(lname, [])
-        elem = None
-        if not len(larr):
-            return RespEncoder().encode(None)
-
-        if len(msg) > 2:
-            splice_at = int(msg[2])
-            if splice_at > len(larr):
-                splice_at = len(arr)
-            elif splice_at < 0:
-                splice_at = 0
-            pop, rem = larr[:splice_at], larr[splice_at:]
-            kv[lname] = rem
-            return RespEncoder().encode(pop)
-        else:
-            elem = larr.pop(0)
-            kv[lname] = larr
-            return RespEncoder().encode(elem)
-            
+        elem = pop(msg, kv)
+        encoder = RespEncoder()
+        return encoder.encode(elem)
         
 
 def _message_handler(msg: bytes, kv: dict, now: float) -> bytes | None:
