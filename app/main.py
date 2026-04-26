@@ -207,8 +207,12 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
         larr = kv.get(lname)
         if not larr:
             kv[lname] = []
-        val = msg[2]
-        kv[lname].append(val)
+        count_vals = len(msg) - 2
+        i = 2
+        while count_vals:
+            kv[lname].append(msg[i])
+            count_vals -= 1
+            i += 1
         encoder = RespEncoder()
         return encoder.encode(len(kv[lname]))
 
