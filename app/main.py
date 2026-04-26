@@ -159,12 +159,14 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
     msg = parser.parse()
     print(f"[PAYLOAD]: {msg=}. [AT]: {now}")
     print(kv)
+    
     if isinstance(msg, list) and msg[0].upper() == b'ECHO':
         encoder = RespEncoder()
         response = bytearray()
         for m in msg[1:]:
             response.extend(encoder.encode(m.decode()))
         return bytes(response)
+
     if isinstance(msg, list) and msg[0].upper() == b'SET':
         # SET mykey value EX 10
         k = msg[1]
@@ -185,6 +187,7 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
         }
         encoder = RespEncoder()
         return encoder.encode('OK', hint="simple")
+
     if isinstance(msg, list) and msg[0].upper() == b'GET':
         k = msg[1]
         v = kv.get(k)
@@ -198,6 +201,17 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
                 return encoder.encode(v['value'])
             else:
                 return encoder.encode(None)
+
+    if isinstance(msg, list) and msg[0].upper() == b'RPUSH':
+        lname = msg[1]
+        larr = kv.get(lname)
+        if not larr:
+            kv[lname] = []
+        val = msg[2]
+        kv[lname].append(val)
+        encoder = RespEncoder()
+        return encoder.encode(len(kv[lname]))
+
 
 def _message_handler(msg: bytes, kv: dict, now: float) -> bytes | None:
     if b"PING" in msg:
