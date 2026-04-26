@@ -247,6 +247,11 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
                 end = e
             return RespEncoder().encode(larr[start:end+1])
 
+    if isinstance(msg, list) and msg[0].upper() == b'LLEN':
+        lname = msg[1]
+        larr = kv.get(lname, [])
+        return RespEncoder().encode(len(larr))
+
 def _message_handler(msg: bytes, kv: dict, now: float) -> bytes | None:
     if b"PING" in msg:
         return b"+PONG\r\n"
