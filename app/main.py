@@ -21,7 +21,7 @@ async def client_connected(
                 print("Client Disconnected")
                 break
             print(f"{data=}")
-            response = _message_handler(data, kv)
+            response = _message_handler(data, kv, time.time())
 
             if response is not None:
                 writer.write(response)
@@ -153,11 +153,11 @@ class RespEncoder:
             raise NotImplementedError
 
 
-def _resp_protocol(payload: bytes, kv: dict):
+def _resp_protocol(payload: bytes, kv: dict, now: float):
     parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
-    print(f"[PAYLOAD]: {msg=}")
+    print(f"[PAYLOAD]: {msg=}. [AT]: {now}")
     if isinstance(msg, list) and msg[0].upper() == b'ECHO':
         encoder = RespEncoder()
         response = bytearray()
@@ -176,8 +176,7 @@ def _resp_protocol(payload: bytes, kv: dict):
             timeout = msg[4]
         if ex == b'PX':
             timeout = timeout / 1000
-        now = time.time()
-        ttl = int(now + timeout) if ex else -1
+        ttl = now + timeout if ex else -1
         kv[k] = {
             'value': v,
             'ttl': ttl,
@@ -188,8 +187,6 @@ def _resp_protocol(payload: bytes, kv: dict):
     if isinstance(msg, list) and msg[0].upper() == b'GET':
         k = msg[1]
         v = kv.get(k)
-        now = int(time.time())
-        print(kv)
         encoder = RespEncoder()
         if not v:
             return encoder.encode(v)
@@ -201,11 +198,11 @@ def _resp_protocol(payload: bytes, kv: dict):
             else:
                 return encoder.encode(None)
 
-def _message_handler(msg: bytes, kv: dict) -> bytes | None:
+def _message_handler(msg: bytes, kv: dict, now: float) -> bytes | None:
     if b"PING" in msg:
         return b"+PONG\r\n"
     else:
-        return _resp_protocol(msg, kv)
+        return _resp_protocol(msg, kv, now)
     return None
 
 
