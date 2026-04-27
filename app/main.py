@@ -79,7 +79,8 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
         return encoder.encode(elem)
 
     if isinstance(msg, list) and msg[0].upper() == b'BLPOP':
-        wait_time = 0
+        sleep_time = 0.01
+        wait_time = 0.0
         timeout = math.inf
         encoder = RespEncoder()
         def _update_client_list(lname, client_id, timeout):
@@ -87,21 +88,26 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
             if lname not in blpop_wait:
                 blpop_wait[lname] = {}
             if client_id not in blpop_wait[lname]:
-                blpop_wait[lname][client_id] = math.inf
-            if timeout:
                 blpop_wait[lname][client_id] = timeout
         # --
-        while timeout:
-            lname, elem, to_ = blpop(msg, kv)
-            if elem:
-                for cid in blpop_wait[lname].keys():
-                    if wait_time <= blpop_wait[lname][cid]:
-                        return encoder.encode([lname, elem])
-                return encoder.encode([], hint="nil")        
-            _update_client_list(lname, client_id, to_)
-            await asyncio.sleep(1)
-            wait_time += 1
-        return encoder.encode([], hint="nil")
+        while True:
+            lname, elem, timeout = blpop(msg, kv)
+            _update_client_list(lname, client_id, timeout)
+            for cid in blpop_wait[lname].keys():
+                if cid != client_id:
+                    continue
+                if not blpop_wait[lname]:
+                    return encoder.encode([], hint="nil")
+
+                if elem and wait_time <= blpop_wait[lname][cid]:
+                    blpop_wait[lname].pop(cid, None)
+                    return encoder.encode([lname, elem])
+                elif not elem and wait_time > blpop_wait[lname][cid]:
+                    return encoder.encode([], hint="nil")
+
+            await asyncio.sleep(sleep_time)
+            wait_time += sleep_time
+            timeout -= 1
 
 async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float) -> bytes | None:
     if b"PING" in msg:
