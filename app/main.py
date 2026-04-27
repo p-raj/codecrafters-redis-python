@@ -1,12 +1,15 @@
 import asyncio
 from functools import partial
 import time
-
+import math
+import uuid
 from .resp import RespParser, RespEncoder
-from .cmd import setk, getk, push, lrange, pop
+from .cmd import setk, getk, push, lrange, pop, blpop
 
 async def client_connected(
     kv: dict,
+    blpop_wait: dict,
+    client_id: str,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter
 ) -> None:
@@ -17,7 +20,7 @@ async def client_connected(
                 print("Client Disconnected")
                 break
             print(f"{data=}")
-            response = _message_handler(data, kv, time.time())
+            response = await _message_handler(data, kv, client_id, blpop_wait, time.time())
 
             if response is not None:
                 writer.write(response)
@@ -27,7 +30,7 @@ async def client_connected(
         await writer.wait_closed()
 
 
-def _resp_protocol(payload: bytes, kv: dict, now: float):
+async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float):
     parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
@@ -74,21 +77,49 @@ def _resp_protocol(payload: bytes, kv: dict, now: float):
         elem = pop(msg, kv)
         encoder = RespEncoder()
         return encoder.encode(elem)
-        
 
-def _message_handler(msg: bytes, kv: dict, now: float) -> bytes | None:
+    if isinstance(msg, list) and msg[0].upper() == b'BLPOP':
+        wait_time = 0
+        timeout = math.inf
+        encoder = RespEncoder()
+        def _update_client_list(lname, client_id, timeout):
+            # update wait client list
+            if lname not in blpop_wait:
+                blpop_wait[lname] = {}
+            if client_id not in blpop_wait[lname]:
+                blpop_wait[lname][client_id] = math.inf
+            if timeout:
+                blpop_wait[lname][client_id] = timeout
+        # --
+        while timeout:
+            lname, elem, to_ = blpop(msg, kv)
+            if elem:
+                for cid in blpop_wait[lname].keys():
+                    if wait_time <= blpop_wait[lname][cid]:
+                        return encoder.encode([lname, elem])
+                return encoder.encode([], hint="nil")        
+            _update_client_list(lname, client_id, to_)
+            await asyncio.sleep(1)
+            wait_time += 1
+        return encoder.encode([], hint="nil")
+
+async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float) -> bytes | None:
     if b"PING" in msg:
         return b"+PONG\r\n"
     else:
-        return _resp_protocol(msg, kv, now)
+        return await _resp_protocol(msg, kv, client_id, blpop_wait, now)
     return None
 
 
 async def main() -> None:
     kv = {}
+    blpop_wait = {}
+    client_id = uuid.uuid4().hex
     cc = partial(
         client_connected,
-        kv
+        kv,
+        blpop_wait,
+        client_id
     )
     server = await asyncio.start_server(
         cc,

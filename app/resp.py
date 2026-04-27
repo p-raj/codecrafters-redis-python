@@ -111,10 +111,14 @@ class RespEncoder:
             _s = '-%s\r\n' % error.message
             self.buffer.write(_s.encode())
         elif isinstance(data, (list, tuple)):
-            _s = '*%s\r\n' % len(data)
-            self.buffer.write(_s.encode())
-            for item in data:
-                self._encode(item)
+            if hint == "nil":
+                _s = "*-1\r\n"
+                self.buffer.write(_s.encode())
+            else:
+                _s = '*%s\r\n' % len(data)
+                self.buffer.write(_s.encode())
+                for item in data:
+                    self._encode(item)
         elif isinstance(data, dict):
             _s = '%%%s\r\n' % len(data)
             self.buffer.write(_s.encode())
