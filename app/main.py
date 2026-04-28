@@ -4,7 +4,7 @@ import time
 import math
 import uuid
 from .resp import RespParser, RespEncoder
-from .cmd import setk, getk, push, lrange, pop, blpop
+from .cmd import setk, getk, push, lrange, pop, blpop, xadd
 
 async def client_connected(
     kv: dict,
@@ -112,22 +112,18 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
 
     if isinstance(msg, list) and msg[0].upper() == b'TYPE':
         key = msg[1]
-        val = kv.get(key, {'value': None}).get('value', None)
-        if val == None:
-            val = "none"
-        else:
-            val = val.decode()
-            # string, list, set, zset, hash, stream, and vectorset.
-            if isinstance(val, str):
-                val = "string"
-            elif isinstance(val, list):
-                val = "list"
-            elif isinstance(val, set):
-                val = "set"
-            else:
-                val = "none"
+        kind = kv.get(key, {'_kind': None}).get('_kind', None)
+        if kind == None:
+            kind = "none"
         encoder = RespEncoder()
-        return encoder.encode(val, hint="simple")
+        return encoder.encode(kind, hint="simple")
+
+    if isinstance(msg, list) and msg[0].upper() == b'XADD':
+        # XADD stream_key 1526919030474-0 temperature 36 humidity 95
+        # "1526919030474-0"
+        key = xadd(msg, kv)
+        encoder = RespEncoder()
+        return encoder.encode(key)
 
 
 async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float) -> bytes | None:

@@ -11,7 +11,18 @@ def setk(msg: bytes, kv: dict, now: float)-> bool:
     if ex == b'PX':
         timeout = timeout / 1000
     ttl = now + timeout + 0.1 if ex else -1
+    _kind = "string"
+    try:
+        v_ = ast.literal_eval(v.decode())
+        if isinstance(v_, int):
+            _kind = "number"
+        elif isinstance(v_, float):
+            _kind = "float"
+    except Exception as e:
+        print(e)
     kv[k] = {
+        # TODO: add support for int, float, big numbers
+        '_kind': _kind,
         'value': v,
         'ttl': ttl,
         '_ex': ex
