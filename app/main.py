@@ -83,6 +83,7 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
         wait_time = 0.0
         timeout = math.inf
         encoder = RespEncoder()
+        # Note: --
         def _update_client_list(lname, client_id, timeout):
             # update wait client list
             if lname not in blpop_wait:
@@ -108,6 +109,26 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
             await asyncio.sleep(sleep_time)
             wait_time += sleep_time
             timeout -= 1
+
+    if isinstance(msg, list) and msg[0].upper() == b'TYPE':
+        key = msg[1]
+        val = kv.get(key, {'value': None}).get('value', None)
+        if val == None:
+            val = "none"
+        else:
+            val = val.decode()
+            # string, list, set, zset, hash, stream, and vectorset.
+            if isinstance(val, str):
+                val = "string"
+            elif isinstance(val, list):
+                val = "list"
+            elif isinstance(val, set):
+                val = "set"
+            else:
+                val = "none"
+        encoder = RespEncoder()
+        return encoder.encode(val, hint="simple")
+
 
 async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float) -> bytes | None:
     if b"PING" in msg:
