@@ -108,7 +108,7 @@ class RespEncoder:
             _s = ':%s\r\n' % data
             self.buffer.write(_s.encode())
         elif isinstance(data, Error):
-            _s = '-%s\r\n' % error.message
+            _s = '-%s\r\n' % data.message
             self.buffer.write(_s.encode())
         elif isinstance(data, (list, tuple)):
             if hint == "nil":

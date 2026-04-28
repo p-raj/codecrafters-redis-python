@@ -3,7 +3,7 @@ from functools import partial
 import time
 import math
 import uuid
-from .resp import RespParser, RespEncoder
+from .resp import RespParser, RespEncoder, Error
 from .cmd import setk, getk, push, lrange, pop, blpop, xadd
 
 async def client_connected(
@@ -121,9 +121,13 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
     if isinstance(msg, list) and msg[0].upper() == b'XADD':
         # XADD stream_key 1526919030474-0 temperature 36 humidity 95
         # "1526919030474-0"
-        key = xadd(msg, kv)
         encoder = RespEncoder()
-        return encoder.encode(key)
+        try:
+            key = xadd(msg, kv, now)
+            return encoder.encode(key)
+        except Exception as e:
+            print(e)
+            return encoder.encode(Error(message=str(e)))
 
 
 async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float) -> bytes | None:
