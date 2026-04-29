@@ -11,7 +11,7 @@ def xrange_(msg: bytes, kv: dict) -> list | None:
     else:
         srt, srt_seq = msg[2].split(b'-')
     if msg[3] == b'+':
-        end, end_seq = msg[-1].split(b'-')
+        end, end_seq = values[-1][0].split(b'-')
     else:
         end, end_seq = msg[3].split(b'-')
 
