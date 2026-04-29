@@ -1,0 +1,33 @@
+def xrange_(msg: bytes, kv: dict) -> list | None:
+    k = msg[1]
+    if k not in kv:
+        return None
+    values = kv[k]['value']
+    if not values:
+        return None
+    
+    srt, srt_seq = msg[2].split(b'-')
+    end, end_seq = msg[3].split(b'-')
+    srt_seq = srt_seq or b'0'
+    end_seq = end_seq or b'0'
+    start, end = f'{srt.decode()}-{srt_seq.decode()}'.encode(), f'{end.decode()}-{end_seq.decode()}'.encode()
+    i = 0
+    while i < len(values):
+        print(start, values[i][0])
+        if start == values[i][0]:
+            break
+        i += 1
+    j = i
+    while j < len(values):
+        print(end, values[j][0])
+        if end == values[j][0]:
+            break
+        j += 1
+
+    resp = []
+    for val in values[i:j+1]:
+        r = [val[0]]
+        for k,v in val[1].items():
+            r.append([k, v])
+        resp.append(r)
+    return resp

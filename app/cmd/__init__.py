@@ -5,3 +5,4 @@ from .range import lrange
 from .pop import pop
 from .blpop import blpop
 from .xadd import xadd
+from .xrange import xrange_
