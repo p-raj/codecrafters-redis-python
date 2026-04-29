@@ -6,8 +6,15 @@ def xrange_(msg: bytes, kv: dict) -> list | None:
     if not values:
         return None
     
-    srt, srt_seq = msg[2].split(b'-')
-    end, end_seq = msg[3].split(b'-')
+    if msg[2] == b'-':
+        srt, srt_seq = values[0][0].split(b'-')
+    else:
+        srt, srt_seq = msg[2].split(b'-')
+    if msg[3] == b'+':
+        end, end_seq = msg[-1].split(b'-')
+    else:
+        end, end_seq = msg[3].split(b'-')
+
     srt_seq = srt_seq or b'0'
     end_seq = end_seq or b'0'
     start, end = f'{srt.decode()}-{srt_seq.decode()}'.encode(), f'{end.decode()}-{end_seq.decode()}'.encode()
