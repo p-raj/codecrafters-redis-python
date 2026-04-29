@@ -4,7 +4,7 @@ import time
 import math
 import uuid
 from .resp import RespParser, RespEncoder, Error
-from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_
+from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread
 
 async def client_connected(
     kv: dict,
@@ -19,7 +19,7 @@ async def client_connected(
             if not data:
                 print("Client Disconnected")
                 break
-            print(f"{data=}")
+            print(f"[PAYLOAD]: {data}")
             response = await _message_handler(data, kv, client_id, blpop_wait, time.time())
 
             if response is not None:
@@ -34,8 +34,8 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
     parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
-    print(f"[PAYLOAD]: {msg=}. [AT]: {now}")
-    print(kv)
+    print(f"[PARSED]: {msg}. [AT]: {now}")
+    print(f"[KV]: {kv}")
     
     if isinstance(msg, list) and msg[0].upper() == b'ECHO':
         encoder = RespEncoder()
@@ -132,6 +132,10 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
     if isinstance(msg, list) and msg[0].upper() == b'XRANGE':
         encoder = RespEncoder()
         return encoder.encode(xrange_(msg, kv))
+
+    if isinstance(msg, list) and msg[0].upper() == b'XREAD':
+        encoder = RespEncoder()
+        return encoder.encode(xread(msg, kv))
 
 
 async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float) -> bytes | None:

@@ -77,7 +77,6 @@ def _time_ms(now: float) -> int:
 
 def _not_zero(stream_key: bytes):
     prefix, suffix = stream_key.split(b'-')
-    print(prefix, suffix, prefix == b'0' and suffix == b'0')
     if prefix == b'0' and suffix == b'0':
         raise Exception("ERR The ID specified in XADD must be greater than 0-0")
     return stream_key
