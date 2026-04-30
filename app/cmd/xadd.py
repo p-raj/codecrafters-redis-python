@@ -151,5 +151,5 @@ def xadd(msg: bytes, kv: dict, now: float) -> bytes:
     while i < len(msg):
         set_kv[msg[i]] = msg[i+1]
         i += 2
-    kv[k]["value"].append((stream_key, set_kv))
+    kv[k]["value"].append((stream_key, set_kv, now))
     return stream_key

@@ -161,7 +161,7 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
             msg = [msg[0]] + msg[3:]
         encoder = RespEncoder()
         while True:
-            resp = xread(msg, kv, is_blocking)
+            resp = xread(msg, kv, now, is_blocking)
             if not is_blocking:
                 return encoder.encode(resp, hint=("nil" if not resp else ""))
 
