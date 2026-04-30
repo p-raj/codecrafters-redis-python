@@ -3,55 +3,83 @@ def _get_stream_by_key(key: bytes, tuples: tuple(bytes, list[bytes])) -> list[by
         if k == key:
             return v
 
-def xread(msg: bytes, kv: dict) -> list | None:
+def _gt(a: bytes, b: bytes) -> bool:
+    am, asq = map(int, a.split(b'-'))
+    bm, bsq = map(int, b.split(b'-'))
+    return (am > bm) or (am == bm and asq > bsq)
+
+def _eq(a: bytes, b: bytes) -> bool:
+    am, asq = map(int, a.split(b'-'))
+    bm, bsq = map(int, b.split(b'-'))
+    return am == bm
+
+
+def _is_zero(a: bytes) -> bool:
+    return a == b'0-0'
+
+def xread(msg: bytes, kv: dict, is_blocking: bool = False) -> list | None:
     # msg[0] == XREAD
     # msg[1] == STREAMS
     # msg[2] == some_key
-    values = []
+    streams = {}
     for k,v in kv.items():
-        if kv[k].get('_kind') == 'stream':
-            values.append((k, kv[k].get('value', [])))
+        if kv[k].get('_kind') != 'stream':
+            continue
+        # values.append((k, kv[k].get('value', [])))
+        if not kv[k]['value']:
+            continue
+        if not k in streams:
+            streams[k] = list()
+        streams[k].extend(kv[k]['value'])
 
-    if not values:
+    if not streams:
         return None
     # values = tuple:(stream-key, [data])
-
-    idx = 2
-    while msg[idx].find(b'-') == -1:
-        idx += 1
-
-    streams = msg[2:idx]
-    entry_ids = msg[idx:]
-    # try to get the msg id from there the 0-0 0-1 start
-    # and stream_key other_stream_key end
-
-    all_resp = []
-    for stream, entry_id in zip(streams, entry_ids):
-        resp = []
-        val_arr = _get_stream_by_key(stream, values)
-        val_start_id, val_start_seq = val_arr[0][0].split(b'-')
-        if entry_id == b'0-0':
-            srt, srt_seq = val_start_id, val_start_seq
+    # [KV]: {b'orange': {'_kind': 'stream', 'value': [(b'0-1', {b'temperature': b'78'})]}}
+    start_idx = 2
+    time_idx = start_idx
+    while msg[time_idx].find(b'-') == -1:
+        time_idx += 1
+    requested_streams = msg[start_idx: time_idx]
+    requested_times = msg[time_idx:]
+    
+    response = []
+    for stream_key, req_time in zip(requested_streams, requested_times):
+        if stream_key not in streams:
+            continue
+        stream_values = streams[stream_key]
+        # stream_values=[(b'0-1', {b'temperature': b'88'})]
+        if not stream_values:
+            continue
+        # [(b'0-1', {b'temperature': b'78'}), (b'0-2', {b'temperature': b'78'})]
+        start_time = None
+        if _is_zero(req_time):
+            start_time = stream_values[0][0]
         else:
-            srt, srt_seq = entry_id.split(b'-')
-            if srt < val_start_id:
-                srt = val_start_id
-            else:
-                srt_seq = val_start_seq
+            start_time = req_time
+        req_time = start_time
 
-        srt_seq = srt_seq or b'0'
-        start= f'{srt.decode()}-{srt_seq.decode()}'.encode()
-
-        i = 0
-        while i < len(val_arr):
-            if start == val_arr[i][0]:
-                break
-            i += 1
+        if _gt(req_time, stream_values[-1][0]):
+            # requested time is bigger than the last element
+            continue
         
-        for val in val_arr[i:]:
-            r = [val[0]]
-            for k,v in val[1].items():
-                r.append([k, v])
-            resp.append(r)
-        all_resp.append([stream, resp])
-    return all_resp
+        query_time_at_idx = 0
+        for rt, rkv in stream_values:
+            if _eq(rt, req_time):
+                break
+            query_time_at_idx += 1
+
+        resp = []
+        resp_values = stream_values[query_time_at_idx:]
+        if not resp_values:
+            continue
+        for val in resp_values:
+            rvs = []
+            for k, v in val[1].items():
+                if is_blocking and _gt(val[0], req_time) or (not is_blocking):
+                    rvs.extend([k, v])
+            if rvs:
+                resp.extend([stream_key,[[val[0], rvs]]])
+        if resp:
+            response.append(resp)
+    return response

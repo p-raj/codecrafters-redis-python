@@ -10,6 +10,7 @@ async def client_connected(
     kv: dict,
     blpop_wait: dict,
     client_id: str,
+    bl_xread_wait: dict,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter
 ) -> None:
@@ -20,7 +21,7 @@ async def client_connected(
                 print("Client Disconnected")
                 break
             print(f"[PAYLOAD]: {data}")
-            response = await _message_handler(data, kv, client_id, blpop_wait, time.time())
+            response = await _message_handler(data, kv, client_id, blpop_wait, time.time(), bl_xread_wait)
 
             if response is not None:
                 writer.write(response)
@@ -30,7 +31,7 @@ async def client_connected(
         await writer.wait_closed()
 
 
-async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float):
+async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float, bl_xread_wait: dict):
     parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
@@ -134,27 +135,66 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
         return encoder.encode(xrange_(msg, kv))
 
     if isinstance(msg, list) and msg[0].upper() == b'XREAD':
+        sleep_time = 0.001
+
+        # Note: --
+        def _update_client_list(sname, client_id, timeout):
+            # update wait client list
+            if sname not in bl_xread_wait:
+                bl_xread_wait[sname] = {}
+            if client_id not in bl_xread_wait[sname]:
+                bl_xread_wait[sname][client_id] = timeout
+        
+        # handle blocking case
+        waited_for = 0.0
+        timeout = math.inf
+        is_blocking = False
+        sname = None
+        if msg[1].upper() == b'BLOCK':
+            is_blocking = True
+            sname = msg[4]
+            if msg[2] != b'0':
+                # there is a timeout
+                timeout = float(msg[2])/1000.0
+            _update_client_list(sname, client_id, timeout)
+        if is_blocking:
+            msg = [msg[0]] + msg[3:]
         encoder = RespEncoder()
-        return encoder.encode(xread(msg, kv))
+        while True:
+            resp = xread(msg, kv, is_blocking)
+            if not is_blocking:
+                return encoder.encode(resp, hint=("nil" if not resp else ""))
 
+            if client_id in bl_xread_wait[sname]:
+                if (
+                    resp and waited_for <= bl_xread_wait[sname][client_id]
+                ) or (
+                    not resp and waited_for > bl_xread_wait[sname][client_id]
+                ):
+                    bl_xread_wait[sname].pop(client_id, None)
+                    return encoder.encode(resp, hint=("nil" if not resp else ""))
+                waited_for += sleep_time
+                await asyncio.sleep(sleep_time)
 
-async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float) -> bytes | None:
+async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float, bl_xread_wait: dict) -> bytes | None:
     if b"PING" in msg:
         return b"+PONG\r\n"
     else:
-        return await _resp_protocol(msg, kv, client_id, blpop_wait, now)
+        return await _resp_protocol(msg, kv, client_id, blpop_wait, now, bl_xread_wait)
     return None
 
 
 async def main() -> None:
     kv = {}
     blpop_wait = {}
+    bl_xread_wait = {}
     client_id = uuid.uuid4().hex
     cc = partial(
         client_connected,
         kv,
         blpop_wait,
-        client_id
+        client_id,
+        bl_xread_wait
     )
     server = await asyncio.start_server(
         cc,
