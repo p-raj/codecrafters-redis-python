@@ -23,3 +23,6 @@ def get_primitive_val(v: bytes | int | float) -> int | float:
     except Exception as e:
         print(e)
     return v_
+
+def to_bytes(v: int | float) -> bytes:
+    return str(v).encode()

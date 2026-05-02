@@ -1,5 +1,5 @@
 import asyncio
-from app.utils.literal_eval import get_primitive_type, get_primitive_val
+from app.utils.literal_eval import get_primitive_type, get_primitive_val, to_bytes
 
 async def incr(msg: bytes, kv: dict):
     lock = asyncio.Lock()
@@ -9,13 +9,15 @@ async def incr(msg: bytes, kv: dict):
         if key not in kv:
             kv[key] = {
                 '_kind': "number",
-                'value': 1,
+                'value': to_bytes(1),
+                'ttl': -1,
             }
         else:
             kv[key] = {
                 '_kind': get_primitive_type(kv[key]['value']),
-                'value': get_primitive_val(kv[key]['value']) + 1,
+                'value': to_bytes(get_primitive_val(kv[key]['value']) + 1),
+                'ttl': -1,
             }
-        return kv[key]['value']
+        return get_primitive_val(kv[key]['value'])
     finally:
         lock.release()
