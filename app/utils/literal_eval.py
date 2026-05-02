@@ -1,0 +1,25 @@
+import ast
+
+def get_primitive_type(v: bytes) -> literal["number", "float", "string"]:
+    _kind = "string"
+    if isinstance(v, bytes):
+        v = v.decode()
+    try:
+        v_ = ast.literal_eval(v)
+        if isinstance(v_, int):
+            _kind = "number"
+        elif isinstance(v_, float):
+            _kind = "float"
+    except Exception as e:
+        print(e)
+    return _kind
+
+def get_primitive_val(v: bytes | int | float) -> int | float:
+    if isinstance(v, bytes):
+        v = v.decode()
+    v_ = v
+    try:
+        v_ = ast.literal_eval(v_)
+    except Exception as e:
+        print(e)
+    return v_

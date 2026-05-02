@@ -7,3 +7,4 @@ from .blpop import blpop
 from .xadd import xadd
 from .xrange import xrange_
 from .xread import xread
+from .incr import incr

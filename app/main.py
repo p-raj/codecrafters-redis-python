@@ -4,7 +4,7 @@ import time
 import math
 import uuid
 from .resp import RespParser, RespEncoder, Error
-from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread
+from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, incr
 
 async def client_connected(
     kv: dict,
@@ -175,6 +175,12 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
                     return encoder.encode(resp, hint=("nil" if not resp else ""))
                 waited_for += sleep_time
                 await asyncio.sleep(sleep_time)
+
+    if isinstance(msg, list) and msg[0].upper() == b'INCR':
+        encoder = RespEncoder()
+        resp = await incr(msg, kv)
+        return encoder.encode(resp)
+
 
 async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float, bl_xread_wait: dict) -> bytes | None:
     if b"PING" in msg:
