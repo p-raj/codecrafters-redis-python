@@ -178,8 +178,11 @@ async def _resp_protocol(payload: bytes, kv: dict, client_id: str, blpop_wait: d
 
     if isinstance(msg, list) and msg[0].upper() == b'INCR':
         encoder = RespEncoder()
-        resp = await incr(msg, kv)
-        return encoder.encode(resp)
+        try:
+            resp = await incr(msg, kv)
+            return encoder.encode(resp)
+        except Exception as e:
+            return encoder.encode(Error(e))
 
 
 async def _message_handler(msg: bytes, kv: dict, client_id: str, blpop_wait: dict, now: float, bl_xread_wait: dict) -> bytes | None:
