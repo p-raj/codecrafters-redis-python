@@ -85,13 +85,11 @@ class RespParser:
 
 class RespEncoder:
     def __init__(self):
-        self.data = None
         self.buffer = io.BytesIO()
         self.buffer.seek(0)
 
     def encode(self, payload, hint=None):
-        self.data = payload
-        self._encode(self.data, hint)
+        self._encode(payload, hint)
         return self.buffer.getvalue()
 
     def _encode(self, data, hint=None):

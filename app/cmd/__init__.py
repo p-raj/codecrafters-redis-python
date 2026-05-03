@@ -1,3 +1,4 @@
+# flake8: noqa
 from .set import setk
 from .get import getk
 from .push import push
@@ -8,3 +9,4 @@ from .xadd import xadd
 from .xrange import xrange_
 from .xread import xread
 from .incr import incr
+from .multi import multi
