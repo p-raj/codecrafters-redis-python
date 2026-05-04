@@ -1,5 +1,8 @@
+from typing import Any
 import math
-def blpop(msg: bytes, kv: dict) -> tuple(str, Any, int):
+
+
+def blpop(msg: bytes, kv: dict, *args, **kwargs) -> tuple(str, Any, int):
     lname = msg[1]
     larr = kv.get(lname, [])
     timeout = math.inf
@@ -7,10 +10,10 @@ def blpop(msg: bytes, kv: dict) -> tuple(str, Any, int):
     if len(msg) > 2:
         if float(msg[-1]) > 0.0:
             timeout = float(msg[-1])
-    
+
     if not len(larr):
         return lname, elem, timeout
-    
+
     elem = larr.pop(0)
     kv[lname] = larr
     return lname, elem, timeout

@@ -1,0 +1,646 @@
+{
+	"auto_complete":
+	{
+		"selected_items":
+		[
+			[
+				"cl",
+				"client_id"
+			],
+			[
+				"is",
+				"is_blocking_for_new"
+			],
+			[
+				"el",
+				"elif"
+			],
+			[
+				"strea",
+				"stream_values"
+			],
+			[
+				"req",
+				"requested_times"
+			],
+			[
+				"res",
+				"resp"
+			],
+			[
+				"ti",
+				"time_id"
+			],
+			[
+				"re",
+				"resp"
+			],
+			[
+				"tim",
+				"time_id"
+			],
+			[
+				"sta",
+				"start_idx"
+			],
+			[
+				"g",
+				"_gt"
+			],
+			[
+				"ci",
+				"client_id"
+			],
+			[
+				"TIM",
+				"timeout"
+			],
+			[
+				"va",
+				"val_arr"
+			],
+			[
+				"st",
+				"start_idx"
+			],
+			[
+				"c",
+				"cid"
+			],
+			[
+				"val",
+				"val_start_id"
+			],
+			[
+				"en",
+				"entry_ids"
+			],
+			[
+				"stre",
+				"streams"
+			],
+			[
+				"tu",
+				"tuples"
+			],
+			[
+				"pre",
+				"prefix"
+			],
+			[
+				"de",
+				"decode"
+			],
+			[
+				"sq",
+				"seq_"
+			],
+			[
+				"se",
+				"set_kv"
+			],
+			[
+				"r",
+				"rstrip"
+			],
+			[
+				"pa",
+				"parser"
+			],
+			[
+				"in",
+				"in_arr"
+			],
+			[
+				"a",
+				"arr_len"
+			],
+			[
+				"ar",
+				"arr_len"
+			],
+			[
+				"msg",
+				"msg_list"
+			],
+			[
+				"hea",
+				"heapify"
+			],
+			[
+				"so",
+				"solutions"
+			],
+			[
+				"pr",
+				"print"
+			],
+			[
+				"ca",
+				"candidates"
+			],
+			[
+				"co",
+				"cols_"
+			],
+			[
+				"row",
+				"rows_"
+			],
+			[
+				"ri",
+				"ridx_"
+			],
+			[
+				"nu",
+				"nums_lft"
+			],
+			[
+				"n",
+				"nums_rgt"
+			],
+			[
+				"o",
+				"is_odd_"
+			],
+			[
+				"le",
+				"len2"
+			],
+			[
+				"nums",
+				"nums_rgt"
+			],
+			[
+				"num",
+				"nums_rgt"
+			],
+			[
+				"p",
+				"pt_cx"
+			],
+			[
+				"pt",
+				"pt_cx"
+			],
+			[
+				"ob",
+				"obys"
+			],
+			[
+				"di",
+				"dist"
+			],
+			[
+				"i",
+				"ilft"
+			],
+			[
+				"l",
+				"loop"
+			],
+			[
+				"sub",
+				"substrs"
+			],
+			[
+				"s",
+				"substrs"
+			],
+			[
+				"d",
+				"dbg"
+			],
+			[
+				"m",
+				"mov_p"
+			],
+			[
+				"pri",
+				"print_ll"
+			],
+			[
+				"prin",
+				"print_ll"
+			],
+			[
+				"ne",
+				"next_r"
+			],
+			[
+				"next",
+				"next_l"
+			],
+			[
+				"nex",
+				"next_r"
+			],
+			[
+				"__",
+				"__cache_3n"
+			],
+			[
+				"or",
+				"org_user_id"
+			],
+			[
+				"orga",
+				"organisation_id"
+			],
+			[
+				"conta",
+				"contacts_memberbook"
+			],
+			[
+				"org",
+				"organisations_venue"
+			],
+			[
+				"C",
+				"CONCURRENTLY"
+			],
+			[
+				"S",
+				"SELECT"
+			],
+			[
+				"SUB_",
+				"SUB_R"
+			],
+			[
+				"ba",
+				"backup_db_conn"
+			],
+			[
+				"ol",
+				"old_values"
+			],
+			[
+				"old",
+				"old_values"
+			],
+			[
+				"recurring",
+				"recurring_tree_id"
+			],
+			[
+				"star",
+				"start_dt"
+			],
+			[
+				"shift",
+				"shift_back_start"
+			],
+			[
+				"shi",
+				"shift_back_end"
+			],
+			[
+				"to",
+				"to_or_from"
+			],
+			[
+				"to_",
+				"to_or_from"
+			]
+		]
+	},
+	"buffers":
+	[
+	],
+	"build_system": "",
+	"build_system_choices":
+	[
+	],
+	"build_varint": "",
+	"command_palette":
+	{
+		"height": 0.0,
+		"last_filter": "",
+		"selected_items":
+		[
+			[
+				"LSP: Toggle Log Panel",
+				"LSP: Toggle Log Panel"
+			],
+			[
+				"LSP-ruff",
+				"Preferences: LSP-ruff Settings"
+			],
+			[
+				"instal",
+				"Package Control: Install Package"
+			],
+			[
+				"ruff",
+				"Preferences: LSP-ruff Settings"
+			],
+			[
+				"lsp",
+				"Preferences: LSP-ruff Settings"
+			],
+			[
+				"install",
+				"Package Control: Install Package"
+			]
+		],
+		"width": 0.0
+	},
+	"console":
+	{
+		"height": 0.0,
+		"history":
+		[
+		]
+	},
+	"distraction_free":
+	{
+		"menu_visible": true,
+		"show_minimap": false,
+		"show_open_files": false,
+		"show_tabs": false,
+		"side_bar_visible": false,
+		"status_bar_visible": false
+	},
+	"expanded_folders":
+	[
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app"
+	],
+	"file_history":
+	[
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/multi.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/main.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/__init__.py",
+		"/Users/veris-pr/Library/Application Support/Sublime Text/Packages/Python.sublime-package",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/incr.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/set.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/utils/literal_eval.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/__init__.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/utils/__init__.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/xadd.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/xread.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/xrange.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/resp.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/blpop.py",
+		"/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app/cmd/pop.py",
+		"/Users/veris-pr/Desktop/LLM-workflow-notes.md",
+		"/Users/veris-pr/Desktop/LL.py",
+		"/Users/veris-pr/Downloads/conv_dump.txt",
+		"/Users/veris-pr/Downloads/stop-reports.py",
+		"/Users/veris-pr/Downloads/homebrew-setup-redis.txt",
+		"/Users/veris-pr/Desktop/Veris-org-indexes.sql",
+		"/Users/veris-pr/Downloads/SQL-Jobs/Veris-PArtial-Indexes-Pass.sql",
+		"/Users/veris-pr/WORKSPACE/GH/veris-iac-pulumi-py/tofu/scripts/recover-eu-north-1.sh",
+		"/Users/veris-pr/Desktop/twitter.txt",
+		"/Users/veris-pr/Downloads/Claude-Code/Don't waste your back pressure·md",
+		"/Users/veris-pr/WORKSPACE/GH/eylo-platform/review.md",
+		"/Users/veris-pr/Downloads/Result - 1 2025-12-30 14-40-57.csv",
+		"/Users/veris-pr/Desktop/wm-deviations.python",
+		"/Users/veris-pr/Desktop/wm-status.python",
+		"/Users/veris-pr/WORKSPACE/GH/veris/insert-members-in-ugvp.sql",
+		"/Users/veris-pr/Desktop/Real-World Agent Examples with Gemini 3.md",
+		"/Users/veris-pr/Desktop/The Prompt Engineering Playbook for Programmers.md.txt",
+		"/Users/veris-pr/Desktop/Context Engineering for Agents.md.txt",
+		"/Users/veris-pr/Desktop/davidbau.com Vibe Coding.md.txt",
+		"/Users/veris-pr/Desktop/Reflections on AI at the end of 2025.txt.md",
+		"/Users/veris-pr/Desktop/A year of vibes.md.txt",
+		"/Users/veris-pr/Desktop/Limits and Strengths of LLMs in Engineering.md.txt",
+		"/Users/veris-pr/Desktop/Self-discovery/Inner Compass AI.txt",
+		"/Users/veris-pr/Desktop/Self-discovery/Roshi Kaiyo.txt",
+		"/Users/veris-pr/Desktop/Self-discovery/shadow.prompt.txt",
+		"/Users/veris-pr/Desktop/Self-discovery/self-discovery.prompt.txt",
+		"/Users/veris-pr/Desktop/ppro.html",
+		"/Users/veris-pr/Downloads/Claude-Code/neuro/bostonreview.net.txt",
+		"/Users/veris-pr/Downloads/Claude-Code/neuro/# Systems Neuroscience Is About to Get Bonkers.md",
+		"/Users/veris-pr/Downloads/Claude-Code/neuro/The evolutionary mystery of gigantic human brains.md",
+		"/Users/veris-pr/Downloads/Claude-Code/# How we built our multi-agent research system \\ A",
+		"/Users/veris-pr/Downloads/Claude-Code/# Claude Code Best Practices \\ Anthropic",
+		"/Users/veris-pr/Downloads/Claude-Code/# Building Effective AI Agents \\ Anthropic",
+		"/Users/veris-pr/Downloads/Claude-Code/# Contextual Retrieval in AI Systems \\ Anthropic",
+		"/Users/veris-pr/Downloads/Process View.md",
+		"/Users/veris-pr/Downloads/Claude-Code/# Cognition | Don’t Build Multi-Agents",
+		"/Users/veris-pr/Downloads/Claude-Code/# An LLM Codegen Hero's Journey | Harper Reed's Bl",
+		"/Users/veris-pr/Downloads/Claude-Code/# My LLM codegen workflow atm | Harper Reed's Blog",
+		"/Users/veris-pr/Downloads/Claude-Code/# Basic Claude Code | Harper Reed's Blog",
+		"/Users/veris-pr/Downloads/Claude-Code/# How I use LLMs | Karan Sharma",
+		"/Users/veris-pr/Downloads/Claude-Code/# My LLM Coding Workflow Today",
+		"/Users/veris-pr/Downloads/Claude-Code/# My LLM codegen workflow atm",
+		"/Users/veris-pr/Downloads/Claude-Code/# LLM-Assisted Programming - Probably Overthinking",
+		"/Users/veris-pr/Downloads/Claude-Code/# Coding Agents 101: How to Use AI Coding Agents E",
+		"/Users/veris-pr/Downloads/Claude-Code/# From Skeptic to Believer: My Day With an AI Codi",
+		"/Users/veris-pr/Downloads/Claude-Code/# Understanding different AI environments and thei",
+		"/Users/veris-pr/Downloads/Claude-Code/# I Managed a Swarm of 20 AI Agents for a Week and",
+		"/Users/veris-pr/Downloads/Claude-Code/# How to Use Claude Code Subagents to Parallelize",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How I use LLMs as a staff engineer",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How to Use an LLM Without Selling Your Soul",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# Thought Eddies | Figuring out how to use LLMs in",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How to Use LLMs for Dynamic Documentation - The",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How I use LLMs to program | Probably Dance",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# Notes on how to use LLMs in your product. | Irra",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How I Use LLMs for Coding and Writing - The Tao",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How I Use LLMs for Data Harmonization: A Strateg",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How to use LLMs for studying without bullshittin",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How I don't use LLMs",
+		"/Users/veris-pr/Downloads/Claude-Code/New/# How I Use LLMs to Write | Fully Doxxed",
+		"/Users/veris-pr/Downloads/updated_prowatch_api_client.py",
+		"/Users/veris-pr/Downloads/api_test_no_ssl.py",
+		"/Users/veris-pr/Downloads/prowatch_api_client.py",
+		"/Users/veris-pr/Downloads/ssl_troubleshooting.py",
+		"/Users/veris-pr/Desktop/Arguments for Using Graph-State-Machine Framewor.md",
+		"/Users/veris-pr/Desktop/Exhaustive List of Open Source Agent Frameworks.md",
+		"/Users/veris-pr/Desktop/The Complete Landscape of Open Source Agent Frameworks.md",
+		"/Users/veris-pr/Desktop/Frameworks and Products Built on 12-Factor-Agent.md",
+		"/Users/veris-pr/Desktop/main-tables.txt",
+		"/Users/veris-pr/Desktop/purge.py",
+		"/Users/veris-pr/Desktop/database-tables.txt",
+		"/Users/veris-pr/Desktop/Arguments Against Using Graph-State-Machine",
+		"/Users/veris-pr/Desktop/Al.goooo/three_n.py",
+		"/Users/veris-pr/Desktop/Al.goooo/claude_three_n.py",
+		"/Users/veris-pr/Downloads/test-conversation.curl.txt",
+		"/Users/veris-pr/WORKSPACE/nginx-configure-1.25.txt",
+		"/Users/veris-pr/Desktop/RakBank.meeting.notes.md",
+		"/Users/veris-pr/Desktop/RakBank.meeting.notes.txt",
+		"/Users/veris-pr/WORKSPACE/# Eylo SDK Specifications.md",
+		"/based on my preact-ui code base, which is based on",
+		"/Users/veris-pr/Downloads/Samples/deepgram.py",
+		"/Users/veris-pr/WORKSPACE/eylo-server/test.json",
+		"/Users/veris-pr/Desktop/newrelic.ini",
+		"/Users/veris-pr/WORKSPACE/GH/eylo-platform/web/src/modules/Auth/index.ts",
+		"/Users/veris-pr/Downloads/FYI hoerbiger.veris.in _- password for itservicedesk@hoerbiger.com currently in darkweb !.eml",
+		"/Users/veris-pr/Documents/Backup Codes/Backup codes for your device. You can use them if",
+		"/Users/veris-pr/Desktop/Error Song.txt",
+		"/Users/veris-pr/WORKSPACE/Team/Sidra-notice.txt",
+		"/Users/veris-pr/WORKSPACE/Ottertune/india-server.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/hostgroup-wise-raw-mapper.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/ugvp-migrations.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/orgmapping-cleanup-member.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/restore-org-admin-permissions.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/bookings-download.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/download-activity-data.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/drop-internal-analytics.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/delete-ugvp-duplicates.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/delete-passes.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/CTE-skip-index-scan.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/clickhouse.txt",
+		"/Users/veris-pr/WORKSPACE/SQL/clickhouse-tst-query.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/clear-caches.py",
+		"/Users/veris-pr/WORKSPACE/SQL/index-management.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/index-management-india-live.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/hierarchy-deugging.py",
+		"/Users/veris-pr/WORKSPACE/SQL/genpact-memer-download.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/Duplicate Dropper.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/genpact-deleted-member-activity.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/fix_memberbook.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/indexes-unique.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/migrate-org.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/passes-index-maintenence.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/Partial Indexes.sql",
+		"/Users/veris-pr/WORKSPACE/SQL/pgpass.txt"
+	],
+	"find":
+	{
+		"height": 26.0
+	},
+	"find_in_files":
+	{
+		"height": 0.0,
+		"where_history":
+		[
+		]
+	},
+	"find_state":
+	{
+		"case_sensitive": false,
+		"find_history":
+		[
+		],
+		"highlight": true,
+		"in_selection": false,
+		"preserve_case": false,
+		"regex": true,
+		"replace_history":
+		[
+		],
+		"reverse": false,
+		"scrollbar_highlights": true,
+		"show_context": true,
+		"use_buffer2": true,
+		"use_gitignore": true,
+		"whole_word": false,
+		"wrap": true
+	},
+	"folders":
+	[
+		{
+			"path": "/Users/veris-pr/WORKSPACE/CODECRAFTER/codecrafters-redis-python/app"
+		}
+	],
+	"groups":
+	[
+		{
+			"sheets":
+			[
+			]
+		}
+	],
+	"incremental_find":
+	{
+		"height": 26.0
+	},
+	"input":
+	{
+		"height": 38.0
+	},
+	"layout":
+	{
+		"cells":
+		[
+			[
+				0,
+				0,
+				1,
+				1
+			]
+		],
+		"cols":
+		[
+			0.0,
+			1.0
+		],
+		"rows":
+		[
+			0.0,
+			1.0
+		]
+	},
+	"menu_visible": true,
+	"output.LSP Log Panel":
+	{
+		"height": 124.0,
+		"history":
+		[
+		]
+	},
+	"output.diagnostics":
+	{
+		"height": 0.0,
+		"history":
+		[
+		]
+	},
+	"output.find_results":
+	{
+		"height": 0.0,
+		"history":
+		[
+		]
+	},
+	"pinned_build_system": "",
+	"project": "",
+	"replace":
+	{
+		"height": 48.0
+	},
+	"save_all_on_build": true,
+	"select_file":
+	{
+		"height": 0.0,
+		"last_filter": "",
+		"selected_items":
+		[
+		],
+		"width": 0.0
+	},
+	"select_project":
+	{
+		"height": 0.0,
+		"last_filter": "",
+		"selected_items":
+		[
+		],
+		"width": 0.0
+	},
+	"select_symbol":
+	{
+		"height": 0.0,
+		"last_filter": "",
+		"selected_items":
+		[
+		],
+		"width": 0.0
+	},
+	"selected_group": 0,
+	"settings":
+	{
+		"lsp_show_inlay_hints": false
+	},
+	"show_minimap": true,
+	"show_open_files": false,
+	"show_tabs": true,
+	"side_bar_visible": true,
+	"side_bar_width": 227.0,
+	"status_bar_visible": true,
+	"template_settings":
+	{
+	}
+}

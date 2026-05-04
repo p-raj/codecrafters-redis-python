@@ -26,13 +26,29 @@ async def client_connected(
             response = await _message_handler(
                 data, kv, client_id, blpop_wait, time.time(), bl_xread_wait, multi_wait
             )
-
-            if response is not None:
-                writer.write(response)
-                await writer.drain()
+            print(f"[RESPONSE]: {response}")
+            writer.write(response)
+            await writer.drain()
     finally:
         writer.close()
         await writer.wait_closed()
+
+
+MAP_CALL_FN = {
+    # b"ECHO": () #inline
+    b"SET": setk,
+    b"GET": getk,
+    b"RPUSH": push,
+    b"LPUSH": push,
+    b"LRANGE": lrange,
+    # b"LLEN": (), #inline
+    b"LPOP": pop,
+    # b"TYPE": (), #inline
+    b"XADD": xadd,
+    b"XRANGE": xrange_,
+    # b"XREAD": () # blocking
+    b"INCR": incr,
+}
 
 
 async def _resp_protocol(
@@ -47,23 +63,36 @@ async def _resp_protocol(
     parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
-    print(f"[PARSED]: {msg}. [AT]: {now}")
+    print(f"[PARSED]: {msg}.\n[Client Id]: {client_id} | [AT]: {now}")
     print(f"[KV]: {kv}")
+    print(f"[BLPOP]: {blpop_wait}")
+    print(f"[XREAD]: {bl_xread_wait}")
+    print(f"[MULTI]: {multi_wait}")
 
     def _check_if_client_in_multi():
         return client_id in multi_wait
 
     if (
         _check_if_client_in_multi()
-        or isinstance(msg, list)
-        and msg[0].upper() == b"MULTI"
+        or (isinstance(msg, list) and msg[0].upper() == b"MULTI")
+        or (isinstance(msg, list) and msg[0].upper() == b"EXEC")
     ):
         encoder = RespEncoder()
-        try:
-            resp = multi(msg, kv, client_id)
-            return encoder.encode(resp, hint="simple")
-        except Exception as e:
-            return encoder.encode(Error(e))
+        if msg[0].upper() == b"MULTI":
+            try:
+                resp = multi(msg, kv, client_id)
+                return encoder.encode(resp, hint="simple")
+            except Exception as e:
+                return encoder.encode(Error(e))
+        else:
+            try:
+                responses = []
+                for msg in kv["MULTI"][client_id]:
+                    responses.append(MAP_CALL_FN[msg[0].upper()](msg, kv, now))
+                return encoder.encode(responses)
+            except Exception as e:
+                print(e)
+                return encoder.encode(Error("ERR EXEC without MULTI"))
 
     elif isinstance(msg, list) and msg[0].upper() == b"ECHO":
         encoder = RespEncoder()

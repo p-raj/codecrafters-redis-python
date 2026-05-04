@@ -1,5 +1,5 @@
-def push(msg: bytes, kv: dict):
-    rev_ = msg[0].upper() == b'LPUSH'
+def push(msg: bytes, kv: dict, *args, **kwargs):
+    rev_ = msg[0].upper() == b"LPUSH"
     lname = msg[1]
     larr = kv.get(lname, [])
     if not larr:

@@ -1,4 +1,4 @@
-def lrange(msg, kv):
+def lrange(msg, kv, *args, **kwargs):
     lname = msg[1]
     start = int(msg[2].decode())
     end = int(msg[3].decode())
@@ -17,4 +17,4 @@ def lrange(msg, kv):
             if e < 0:
                 e = 0
             end = e
-        return larr[start:end+1]
+        return larr[start : end + 1]

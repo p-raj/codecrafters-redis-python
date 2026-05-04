@@ -3,34 +3,39 @@ def _get_stream_by_key(key: bytes, tuples: tuple(bytes, list[bytes])) -> list[by
         if k == key:
             return v
 
+
 def _gt(a: bytes, b: bytes) -> bool:
-    am, asq = map(int, a.split(b'-'))
-    bm, bsq = map(int, b.split(b'-'))
+    am, asq = map(int, a.split(b"-"))
+    bm, bsq = map(int, b.split(b"-"))
     return (am > bm) or (am == bm and asq > bsq)
 
+
 def _eq(a: bytes, b: bytes) -> bool:
-    am, asq = map(int, a.split(b'-'))
-    bm, bsq = map(int, b.split(b'-'))
+    am, asq = map(int, a.split(b"-"))
+    bm, bsq = map(int, b.split(b"-"))
     return am == bm
 
 
 def _is_zero(a: bytes) -> bool:
-    return a == b'0-0'
+    return a == b"0-0"
 
-def xread(msg: bytes, kv: dict, now: float, is_blocking: bool = False) -> list | None:
+
+def xread(
+    msg: bytes, kv: dict, now: float, is_blocking: bool = False, *args, **kwargs
+) -> list | None:
     # msg[0] == XREAD
     # msg[1] == STREAMS
     # msg[2] == some_key
     streams = {}
-    for k,v in kv.items():
-        if kv[k].get('_kind') != 'stream':
+    for k, v in kv.items():
+        if kv[k].get("_kind") != "stream":
             continue
         # values.append((k, kv[k].get('value', [])))
-        if not kv[k]['value']:
+        if not kv[k]["value"]:
             continue
         if not k in streams:
             streams[k] = list()
-        streams[k].extend(kv[k]['value'])
+        streams[k].extend(kv[k]["value"])
 
     if not streams:
         return None
@@ -39,16 +44,16 @@ def xread(msg: bytes, kv: dict, now: float, is_blocking: bool = False) -> list |
     start_idx = 2
     time_idx = start_idx
     is_blocking_for_new = False
-    while time_idx < len(msg) and msg[time_idx].find(b'-') == -1:
+    while time_idx < len(msg) and msg[time_idx].find(b"-") == -1:
         time_idx += 1
 
-    if is_blocking and msg[time_idx-1] == b'$':
+    if is_blocking and msg[time_idx - 1] == b"$":
         time_idx -= 1
         is_blocking_for_new = True
 
-    requested_streams = msg[start_idx: time_idx]
+    requested_streams = msg[start_idx:time_idx]
     if is_blocking_for_new:
-        requested_times = [b'$'] * len(requested_streams)
+        requested_times = [b"$"] * len(requested_streams)
     else:
         requested_times = msg[time_idx:]
 
@@ -75,7 +80,7 @@ def xread(msg: bytes, kv: dict, now: float, is_blocking: bool = False) -> list |
         if _gt(req_time, stream_values[-1][0]):
             # requested time is bigger than the last element
             continue
-        
+
         query_time_at_idx = 0
         for rt, _, _ in stream_values:
             if _eq(rt, req_time):
@@ -89,10 +94,15 @@ def xread(msg: bytes, kv: dict, now: float, is_blocking: bool = False) -> list |
         for val in resp_values:
             rvs = []
             for k, v in val[1].items():
-                if is_blocking and _gt(val[0], req_time) or (not is_blocking) or (is_blocking_for_new and val[2] > now):
+                if (
+                    is_blocking
+                    and _gt(val[0], req_time)
+                    or (not is_blocking)
+                    or (is_blocking_for_new and val[2] > now)
+                ):
                     rvs.extend([k, v])
             if rvs:
-                resp.extend([stream_key,[[val[0], rvs]]])
+                resp.extend([stream_key, [[val[0], rvs]]])
         if resp:
             response.append(resp)
     return response
