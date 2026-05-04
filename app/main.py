@@ -35,18 +35,18 @@ async def client_connected(
 
 
 MAP_CALL_FN = {
-    # b"ECHO": () #inline
+    # b"ECHO": () #inline # RO
     b"SET": setk,
-    b"GET": getk,
+    # b"GET": getk, # RO
     b"RPUSH": push,
     b"LPUSH": push,
-    b"LRANGE": lrange,
-    # b"LLEN": (), #inline
+    # b"LRANGE": lrange, # RO
+    # b"LLEN": (), #inline # RO
     b"LPOP": pop,
-    # b"TYPE": (), #inline
+    # b"TYPE": (), #inline # RO
     b"XADD": xadd,
-    b"XRANGE": xrange_,
-    # b"XREAD": () # blocking
+    # b"XRANGE": xrange_, # RO
+    # b"XREAD": () # blocking # RO
     b"INCR": incr,
 }
 
@@ -63,7 +63,7 @@ async def _resp_protocol(
     parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
-    print(f"[PARSED]: {msg}.\n[Client Id]: {client_id} | [AT]: {now}")
+    print(f"[PARSED]: {msg} | [Client Id]: {client_id} | [AT]: {now}")
     print(f"[KV]: {kv}")
     print(f"[BLPOP]: {blpop_wait}")
     print(f"[XREAD]: {bl_xread_wait}")
@@ -78,65 +78,68 @@ async def _resp_protocol(
         or (isinstance(msg, list) and msg[0].upper() == b"EXEC")
     ):
         encoder = RespEncoder()
-        if msg[0].upper() == b"MULTI":
-            try:
-                resp = multi(msg, kv, client_id)
-                return encoder.encode(resp, hint="simple")
-            except Exception as e:
-                return encoder.encode(Error(e))
-        else:
+        if msg[0].upper() == b"EXEC":
             try:
                 responses = []
                 for msg in kv["MULTI"][client_id]:
                     responses.append(MAP_CALL_FN[msg[0].upper()](msg, kv, now))
                 kv["MULTI"].pop(client_id, None)
+                multi_wait.pop(client_id, None)
                 return encoder.encode(responses)
             except Exception as e:
                 print(e)
                 return encoder.encode(Error("ERR EXEC without MULTI"))
 
-    elif isinstance(msg, list) and msg[0].upper() == b"ECHO":
+        if msg[0].upper() in MAP_CALL_FN or msg[0].upper() == b"MULTI":
+            try:
+                multi_wait[client_id] = now
+                resp = multi(msg, kv, client_id)
+                return encoder.encode(resp, hint="simple")
+            except Exception as e:
+                return encoder.encode(Error(e))
+
+    if isinstance(msg, list) and msg[0].upper() == b"ECHO":
         encoder = RespEncoder()
         response = bytearray()
         for m in msg[1:]:
             response.extend(encoder.encode(m.decode()))
         return bytes(response)
 
-    elif isinstance(msg, list) and msg[0].upper() == b"SET":
+    if isinstance(msg, list) and msg[0].upper() == b"SET":
         is_set = setk(msg, kv, now)
         encoder = RespEncoder()
         if is_set:
             return encoder.encode("OK", hint="simple")
         return encoder.encode(None)
 
-    elif isinstance(msg, list) and msg[0].upper() == b"GET":
+    if isinstance(msg, list) and msg[0].upper() == b"GET":
         val_or_none = getk(msg, kv, now)
         encoder = RespEncoder()
         if val_or_none:
             return encoder.encode(val_or_none)
         return encoder.encode(None)
 
-    elif isinstance(msg, list) and msg[0].upper() in (b"RPUSH", b"LPUSH"):
+    if isinstance(msg, list) and msg[0].upper() in (b"RPUSH", b"LPUSH"):
         arr = push(msg, kv)
         encoder = RespEncoder()
         return encoder.encode(len(arr))
 
-    elif isinstance(msg, list) and msg[0].upper() == b"LRANGE":
+    if isinstance(msg, list) and msg[0].upper() == b"LRANGE":
         arr = lrange(msg, kv)
         encoder = RespEncoder()
         return encoder.encode(arr)
 
-    elif isinstance(msg, list) and msg[0].upper() == b"LLEN":
+    if isinstance(msg, list) and msg[0].upper() == b"LLEN":
         lname = msg[1]
         larr = kv.get(lname, [])
         return RespEncoder().encode(len(larr))
 
-    elif isinstance(msg, list) and msg[0].upper() == b"LPOP":
+    if isinstance(msg, list) and msg[0].upper() == b"LPOP":
         elem = pop(msg, kv)
         encoder = RespEncoder()
         return encoder.encode(elem)
 
-    elif isinstance(msg, list) and msg[0].upper() == b"BLPOP":
+    if isinstance(msg, list) and msg[0].upper() == b"BLPOP":
         sleep_time = 0.01
         wait_time = 0.0
         timeout = math.inf
@@ -170,7 +173,7 @@ async def _resp_protocol(
             wait_time += sleep_time
             timeout -= 1
 
-    elif isinstance(msg, list) and msg[0].upper() == b"TYPE":
+    if isinstance(msg, list) and msg[0].upper() == b"TYPE":
         key = msg[1]
         kind = kv.get(key, {"_kind": None}).get("_kind", None)
         if kind is None:
@@ -178,7 +181,7 @@ async def _resp_protocol(
         encoder = RespEncoder()
         return encoder.encode(kind, hint="simple")
 
-    elif isinstance(msg, list) and msg[0].upper() == b"XADD":
+    if isinstance(msg, list) and msg[0].upper() == b"XADD":
         # XADD stream_key 1526919030474-0 temperature 36 humidity 95
         # "1526919030474-0"
         encoder = RespEncoder()
@@ -189,11 +192,11 @@ async def _resp_protocol(
             print(e)
             return encoder.encode(Error(message=str(e)))
 
-    elif isinstance(msg, list) and msg[0].upper() == b"XRANGE":
+    if isinstance(msg, list) and msg[0].upper() == b"XRANGE":
         encoder = RespEncoder()
         return encoder.encode(xrange_(msg, kv))
 
-    elif isinstance(msg, list) and msg[0].upper() == b"XREAD":
+    if isinstance(msg, list) and msg[0].upper() == b"XREAD":
         sleep_time = 0.001
 
         # Note: --
@@ -233,7 +236,7 @@ async def _resp_protocol(
                 waited_for += sleep_time
                 await asyncio.sleep(sleep_time)
 
-    elif isinstance(msg, list) and msg[0].upper() == b"INCR":
+    if isinstance(msg, list) and msg[0].upper() == b"INCR":
         encoder = RespEncoder()
         try:
             resp = await incr(msg, kv)
