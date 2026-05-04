@@ -89,6 +89,7 @@ async def _resp_protocol(
                 responses = []
                 for msg in kv["MULTI"][client_id]:
                     responses.append(MAP_CALL_FN[msg[0].upper()](msg, kv, now))
+                kv["MULTI"].pop(client_id, None)
                 return encoder.encode(responses)
             except Exception as e:
                 print(e)
