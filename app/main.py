@@ -107,7 +107,7 @@ async def _resp_protocol(
                 kv["MULTI"][client_id]
                 return encoder.encode("OK", hint="simple")
             except Exception as e:
-                print(e)
+                print(f"[DISCARD]: {e=}")
                 return encoder.encode(Error("ERR DISCARD without MULTI"))
             finally:
                 _multi_cleanup()
@@ -117,14 +117,20 @@ async def _resp_protocol(
                 responses = []
                 for msg in kv["MULTI"][client_id]:
                     fn = MAP_CALL_FN[msg[0].upper()]
-                    if inspect.iscoroutinefunction(fn):
-                        res = await fn(msg, kv, now)
-                    else:
-                        res = fn(msg, kv, now)
-                    responses.append((res, MAP_CALL_RESPONSE[msg[0].upper()]["hint"]))
+                    try:
+                        if inspect.iscoroutinefunction(fn):
+                            res = await fn(msg, kv, now)
+                        else:
+                            res = fn(msg, kv, now)
+                        responses.append(
+                            (res, MAP_CALL_RESPONSE[msg[0].upper()]["hint"])
+                        )
+                    except TypeError as e:
+                        print(f"[EXEC FN EXP]: {e=}")
+                        responses.append((Error(e), None))
                 return encoder.encode(responses, multi_hints=True)
             except Exception as e:
-                print(e)
+                print(f"[EXEC]: {e=}")
                 return encoder.encode(Error("ERR EXEC without MULTI"))
             finally:
                 _multi_cleanup()

@@ -82,7 +82,7 @@ def _time_ms(now: float) -> int:
 def _not_zero(stream_key: bytes):
     prefix, suffix = stream_key.split(b"-")
     if prefix == b"0" and suffix == b"0":
-        raise Exception("ERR The ID specified in XADD must be greater than 0-0")
+        raise TypeError("ERR The ID specified in XADD must be greater than 0-0")
     return stream_key
 
 
@@ -123,7 +123,7 @@ def _generate_half_sequence(value: list, stream_key: bytes):
     if value:
         last_key_pre, last_key_suf = _get_last_key(value)
         if last_key_pre > prefix:
-            raise Exception(
+            raise TypeError(
                 "ERR The ID specified in XADD is equal or smaller than the target stream top item"
             )
         elif last_key_pre == prefix:
@@ -142,7 +142,7 @@ def _handle_stream_key(value: list, stream_key: bytes, now: float) -> bytes:
         else:
             stream_key = _not_zero(stream_key)
             if not _is_valid(value, stream_key, now):
-                raise Exception(
+                raise TypeError(
                     "ERR The ID specified in XADD is equal or smaller than the target stream top item"
                 )
     return stream_key

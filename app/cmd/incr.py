@@ -21,6 +21,6 @@ async def incr(msg: bytes, kv: dict, *args, **kwargs):
             }
         return get_primitive_val(kv[key]["value"])
     except TypeError:
-        raise Exception("ERR value is not an integer or out of range")
+        raise TypeError("ERR value is not an integer or out of range")
     finally:
         lock.release()
