@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from functools import partial
 import time
 import math
@@ -10,13 +11,13 @@ from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, inc
 async def client_connected(
     kv: dict,
     blpop_wait: dict,
-    client_id: str,
     bl_xread_wait: dict,
     multi_wait: dict,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
     try:
+        client_id = uuid.uuid4().hex
         while True:
             data = await reader.read(1024)
             if not data:
@@ -30,6 +31,7 @@ async def client_connected(
             writer.write(response)
             await writer.drain()
     finally:
+        client_id = None
         writer.close()
         await writer.wait_closed()
 
@@ -37,10 +39,10 @@ async def client_connected(
 MAP_CALL_FN = {
     # b"ECHO": () #inline # RO
     b"SET": setk,
-    # b"GET": getk, # RO
+    b"GET": getk,  # RO
     b"RPUSH": push,
     b"LPUSH": push,
-    # b"LRANGE": lrange, # RO
+    b"LRANGE": lrange,  # RO
     # b"LLEN": (), #inline # RO
     b"LPOP": pop,
     # b"TYPE": (), #inline # RO
@@ -48,6 +50,22 @@ MAP_CALL_FN = {
     # b"XRANGE": xrange_, # RO
     # b"XREAD": () # blocking # RO
     b"INCR": incr,
+}
+
+MAP_CALL_RESPONSE = {
+    # b"ECHO": () #inline # RO
+    b"SET": {"hint": "simple"},
+    b"GET": {"hint": None},
+    b"RPUSH": {"hint": None},
+    b"LPUSH": {"hint": None},
+    b"LRANGE": {"hint": None},
+    # b"LLEN": {"hint": None},
+    b"LPOP": {"hint": None},
+    # b"TYPE": {"hint": None},
+    b"XADD": {"hint": None},
+    # b"XRANGE": {"hint": None},
+    # b"XREAD": {"hint": None},
+    b"INCR": {"hint": None},
 }
 
 
@@ -82,17 +100,26 @@ async def _resp_protocol(
             try:
                 responses = []
                 for msg in kv["MULTI"][client_id]:
-                    responses.append(MAP_CALL_FN[msg[0].upper()](msg, kv, now))
+                    fn = MAP_CALL_FN[msg[0].upper()]
+                    if inspect.iscoroutinefunction(fn):
+                        res = await fn(msg, kv, now)
+                    else:
+                        res = fn(msg, kv, now)
+                    print(f"[EXEC] | {fn=} | {res=}")
+                    responses.append((res, MAP_CALL_RESPONSE[msg[0].upper()]["hint"]))
+                print("[EXEC] | ", responses)
                 kv["MULTI"].pop(client_id, None)
                 multi_wait.pop(client_id, None)
-                return encoder.encode(responses)
+                return encoder.encode(responses, multi_hints=True)
             except Exception as e:
                 print(e)
                 return encoder.encode(Error("ERR EXEC without MULTI"))
 
-        if msg[0].upper() in MAP_CALL_FN or msg[0].upper() == b"MULTI":
+        in_txn = client_id in multi_wait  # this is the one that has the transaction
+        if msg[0].upper() == b"MULTI":
+            multi_wait[client_id] = now
+        if (in_txn and msg[0].upper() in MAP_CALL_FN) or (msg[0].upper() == b"MULTI"):
             try:
-                multi_wait[client_id] = now
                 resp = multi(msg, kv, client_id)
                 return encoder.encode(resp, hint="simple")
             except Exception as e:
@@ -106,18 +133,14 @@ async def _resp_protocol(
         return bytes(response)
 
     if isinstance(msg, list) and msg[0].upper() == b"SET":
-        is_set = setk(msg, kv, now)
+        has_set = setk(msg, kv, now)
         encoder = RespEncoder()
-        if is_set:
-            return encoder.encode("OK", hint="simple")
-        return encoder.encode(None)
+        return encoder.encode(has_set, hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"GET":
         val_or_none = getk(msg, kv, now)
         encoder = RespEncoder()
-        if val_or_none:
-            return encoder.encode(val_or_none)
-        return encoder.encode(None)
+        return encoder.encode(val_or_none)
 
     if isinstance(msg, list) and msg[0].upper() in (b"RPUSH", b"LPUSH"):
         arr = push(msg, kv)
@@ -266,8 +289,7 @@ async def main() -> None:
     blpop_wait = {}
     bl_xread_wait = {}
     multi_wait = {}
-    client_id = uuid.uuid4().hex
-    cc = partial(client_connected, kv, blpop_wait, client_id, bl_xread_wait, multi_wait)
+    cc = partial(client_connected, kv, blpop_wait, bl_xread_wait, multi_wait)
     server = await asyncio.start_server(
         cc,
         host="localhost",

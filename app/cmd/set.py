@@ -14,13 +14,11 @@ def setk(msg: bytes, kv: dict, now: float, *args, **kwargs) -> bool:
     if ex == b"PX":
         timeout = timeout / 1000
     ttl = now + timeout + 0.1 if ex else -1
-    _kind = get_primitive_type(v)
-    _val = get_primitive_val(v)
     kv[k] = {
         # TODO: add support for int, float, big numbers
-        "_kind": _kind,
-        "value": _val,
+        "_kind": get_primitive_type(v),
+        "value": get_primitive_val(v),
         "ttl": ttl,
         "_ex": ex,
     }
-    return True
+    return "OK"

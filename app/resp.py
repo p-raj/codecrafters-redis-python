@@ -3,10 +3,12 @@ import io
 from typing import Union, Any, Optional
 from collections import namedtuple
 
-Error = namedtuple('Error', ('message',))
+Error = namedtuple("Error", ("message",))
+
 
 class RespParser:
-    CR = b'\r\n'
+    CR = b"\r\n"
+
     def __init__(self):
         self.bstr: Optional[Union[io.BytesIO | str | bytes]] = None
 
@@ -26,16 +28,16 @@ class RespParser:
 
     def handler(self, first_byte: bytes):
         map_ = {
-            b'+': self.handle_simple_strings,
-            b'-': self.handle_simple_errors,
-            b':': self.handle_integers,
-            b'_': self.handle_nulls,
-            b'#': self.handle_bools,
-            b',': self.handle_doubles,
-            b'(': self.handle_big_nums,
-            b'*': self.handle_arrays,
-            b'%': self.handle_dicts,
-            b'$': self.bulk_strings,
+            b"+": self.handle_simple_strings,
+            b"-": self.handle_simple_errors,
+            b":": self.handle_integers,
+            b"_": self.handle_nulls,
+            b"#": self.handle_bools,
+            b",": self.handle_doubles,
+            b"(": self.handle_big_nums,
+            b"*": self.handle_arrays,
+            b"%": self.handle_dicts,
+            b"$": self.bulk_strings,
             # b'$-1\r\n': self.null_bulk_strings,
             # ... and more
         }
@@ -67,10 +69,7 @@ class RespParser:
 
     def handle_arrays(self, payload: io.BytesIO):
         size = int(payload.readline().rstrip(self.CR))
-        return [
-            self.handler(payload.read(1))(payload)
-            for _ in range(size)
-        ]
+        return [self.handler(payload.read(1))(payload) for _ in range(size)]
 
     def handle_dicts(self, payload: io.BytesIO):
         size = int(payload.readline().rstrip(self.CR))
@@ -81,49 +80,54 @@ class RespParser:
         size = int(payload.readline().rstrip(self.CR))
         if size == -1:
             return None
-        return payload.read(size+2).rstrip(self.CR)
+        return payload.read(size + 2).rstrip(self.CR)
+
 
 class RespEncoder:
     def __init__(self):
         self.buffer = io.BytesIO()
         self.buffer.seek(0)
 
-    def encode(self, payload, hint=None):
-        self._encode(payload, hint)
+    def encode(self, payload, *, hint=None, multi_hints=False):
+        self._encode(payload, hint, multi_hints)
         return self.buffer.getvalue()
 
-    def _encode(self, data, hint=None):
+    def _encode(self, data, hint=None, multi_hints=False):
         if isinstance(data, str):
-            data = data.encode('utf-8')
+            data = data.encode("utf-8")
 
         if isinstance(data, bytes):
             if hint == "simple":
-                _s = f'+{data.decode()}\r\n'
+                _s = f"+{data.decode()}\r\n"
             else:
-                _s = f'${len(data)}\r\n{data.decode()}\r\n'
+                _s = f"${len(data)}\r\n{data.decode()}\r\n"
             self.buffer.write(_s.encode())
         elif isinstance(data, int):
-            _s = ':%s\r\n' % data
+            _s = ":%s\r\n" % data
             self.buffer.write(_s.encode())
         elif isinstance(data, Error):
-            _s = '-%s\r\n' % data.message
+            _s = "-%s\r\n" % data.message
             self.buffer.write(_s.encode())
         elif isinstance(data, (list, tuple)):
             if hint == "nil":
                 _s = "*-1\r\n"
                 self.buffer.write(_s.encode())
             else:
-                _s = '*%s\r\n' % len(data)
+                _s = "*%s\r\n" % len(data)
                 self.buffer.write(_s.encode())
-                for item in data:
-                    self._encode(item)
+                if multi_hints:
+                    for item, hint in data:
+                        self._encode(item, hint)
+                else:
+                    for item in data:
+                        self._encode(item)
         elif isinstance(data, dict):
-            _s = '%%%s\r\n' % len(data)
+            _s = "%%%s\r\n" % len(data)
             self.buffer.write(_s.encode())
             for key in data:
                 self._encode(key)
                 self._encode(data[key])
         elif data is None:
-            self.buffer.write(b'$-1\r\n')
+            self.buffer.write(b"$-1\r\n")
         else:
             raise NotImplementedError
