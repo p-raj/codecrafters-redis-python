@@ -1,3 +1,6 @@
+from app.utils.literal_eval import to_bytes
+
+
 def getk(msg: bytes, kv: dict, now: float, *args, **kwargs):
     k = msg[1]
     v = kv.get(k)
@@ -7,6 +10,6 @@ def getk(msg: bytes, kv: dict, now: float, *args, **kwargs):
         ttl = v.get("ttl")
         print(now, ttl, ttl >= now)
         if ttl == -1 or (ttl >= now):
-            return v["value"]
+            return to_bytes(v["value"])
         else:
             return None

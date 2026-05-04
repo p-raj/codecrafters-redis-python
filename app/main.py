@@ -90,12 +90,28 @@ async def _resp_protocol(
     def _check_if_client_in_multi():
         return client_id in multi_wait
 
+    def _multi_cleanup():
+        if multi_wait:
+            kv["MULTI"].pop(client_id, None)
+            multi_wait.pop(client_id, None)
+
     if (
         _check_if_client_in_multi()
         or (isinstance(msg, list) and msg[0].upper() == b"MULTI")
         or (isinstance(msg, list) and msg[0].upper() == b"EXEC")
+        or (isinstance(msg, list) and msg[0].upper() == b"DISCARD")
     ):
         encoder = RespEncoder()
+        if msg[0].upper() == b"DISCARD":
+            try:
+                kv["MULTI"][client_id]
+                return encoder.encode("OK", hint="simple")
+            except Exception as e:
+                print(e)
+                return encoder.encode(Error("ERR DISCARD without MULTI"))
+            finally:
+                _multi_cleanup()
+
         if msg[0].upper() == b"EXEC":
             try:
                 responses = []
@@ -105,15 +121,13 @@ async def _resp_protocol(
                         res = await fn(msg, kv, now)
                     else:
                         res = fn(msg, kv, now)
-                    print(f"[EXEC] | {fn=} | {res=}")
                     responses.append((res, MAP_CALL_RESPONSE[msg[0].upper()]["hint"]))
-                print("[EXEC] | ", responses)
-                kv["MULTI"].pop(client_id, None)
-                multi_wait.pop(client_id, None)
                 return encoder.encode(responses, multi_hints=True)
             except Exception as e:
                 print(e)
                 return encoder.encode(Error("ERR EXEC without MULTI"))
+            finally:
+                _multi_cleanup()
 
         in_txn = client_id in multi_wait  # this is the one that has the transaction
         if msg[0].upper() == b"MULTI":

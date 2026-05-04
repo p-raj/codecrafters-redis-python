@@ -33,4 +33,6 @@ def get_primitive_val(v: bytes | int | float) -> int | float:
 
 
 def to_bytes(v: int | float) -> bytes:
+    if isinstance(v, bytes):
+        return v
     return str(v).encode()
