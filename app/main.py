@@ -175,9 +175,11 @@ async def _resp_protocol(
                 return encoder.encode(Error(e))
 
     if isinstance(msg, list) and msg[0].upper() == b"WATCH":
+        encoder = RespEncoder()
+        if _check_if_in_txn():
+            return encoder.encode(Error("ERR WATCH inside MULTI is not allowed"))
         _store_snapshot()
         keys_watched = msg[1:]
-        encoder = RespEncoder()
         return encoder.encode("OK", hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"ECHO":
