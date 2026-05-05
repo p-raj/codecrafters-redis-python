@@ -1,4 +1,4 @@
-from app.utils.literal_eval import get_primitive_type, get_primitive_val
+from app.utils.literal_eval import get_primitive_type
 
 
 def setk(msg: bytes, kv: dict, now: float, *args, **kwargs) -> bool:
@@ -17,7 +17,7 @@ def setk(msg: bytes, kv: dict, now: float, *args, **kwargs) -> bool:
     kv[k] = {
         # TODO: add support for int, float, big numbers
         "_kind": get_primitive_type(v),
-        "value": get_primitive_val(v),
+        "value": v,
         "ttl": ttl,
         "_ex": ex,
     }

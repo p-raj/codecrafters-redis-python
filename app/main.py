@@ -11,8 +11,6 @@ from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, inc
 async def client_connected(
     kv: dict,
     blpop_wait: dict,
-    bl_xread_wait: dict,
-    multi_wait: dict,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
@@ -25,7 +23,7 @@ async def client_connected(
                 break
             print(f"[PAYLOAD]: {data}")
             response = await _message_handler(
-                data, kv, client_id, blpop_wait, time.time(), bl_xread_wait, multi_wait
+                data, kv, blpop_wait, client_id, time.time()
             )
             print(f"[RESPONSE]: {response}")
             writer.write(response)
@@ -70,33 +68,62 @@ MAP_CALL_RESPONSE = {
 
 
 async def _resp_protocol(
-    payload: bytes,
-    kv: dict,
-    client_id: str,
-    blpop_wait: dict,
-    now: float,
-    bl_xread_wait: dict,
-    multi_wait: dict,
+    payload: bytes, kv: dict, blpop_wait: dict, client_id: str, now: float
 ):
     parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
     print(f"[PARSED]: {msg} | [Client Id]: {client_id} | [AT]: {now}")
     print(f"[KV]: {kv}")
+
     print(f"[BLPOP]: {blpop_wait}")
+
+    bl_xread_wait = dict()
     print(f"[XREAD]: {bl_xread_wait}")
-    print(f"[MULTI]: {multi_wait}")
 
-    def _check_if_client_in_multi():
-        return client_id in multi_wait
+    is_in_transaction = kv["MULTI"].get(client_id, False) is not False
 
-    def _multi_cleanup():
-        if multi_wait:
-            kv["MULTI"].pop(client_id, None)
-            multi_wait.pop(client_id, None)
+    # transactions would need their own client snapshots
+    client_snapshot = None
+    print(f"[SNAP]: {client_snapshot}")
+
+    keys_watched = list()
+    print(f"[WATCH]: {keys_watched}")
+
+    def _check_if_in_txn():
+        nonlocal is_in_transaction
+        return is_in_transaction
+
+    def _start_txn():
+        nonlocal is_in_transaction
+        is_in_transaction = True
+
+    def _flush_txn():
+        nonlocal is_in_transaction
+        kv["MULTI"].pop(client_id, None)
+        is_in_transaction = False
+
+    def _store_snapshot():
+        nonlocal client_snapshot
+        nonlocal kv
+        client_snapshot = kv.copy()
+
+    def _discard_snapshot():
+        nonlocal client_snapshot
+        client_snapshot = None
+
+    def _compare_snapshot(comp_key: bytes) -> bool:
+        nonlocal client_snapshot
+        nonlocal kv
+
+        return (
+            (comp_key in kv and comp_key in client_snapshot)
+            and (kv[comp_key] == client_snapshot[comp_key])
+            or (comp_key not in kv or comp_key not in client_snapshot)
+        )
 
     if (
-        _check_if_client_in_multi()
+        _check_if_in_txn()
         or (isinstance(msg, list) and msg[0].upper() == b"MULTI")
         or (isinstance(msg, list) and msg[0].upper() == b"EXEC")
         or (isinstance(msg, list) and msg[0].upper() == b"DISCARD")
@@ -110,7 +137,7 @@ async def _resp_protocol(
                 print(f"[DISCARD]: {e=}")
                 return encoder.encode(Error("ERR DISCARD without MULTI"))
             finally:
-                _multi_cleanup()
+                _flush_txn()
 
         if msg[0].upper() == b"EXEC":
             try:
@@ -126,24 +153,32 @@ async def _resp_protocol(
                             (res, MAP_CALL_RESPONSE[msg[0].upper()]["hint"])
                         )
                     except TypeError as e:
-                        print(f"[EXEC FN EXP]: {e=}")
                         responses.append((Error(e), None))
                 return encoder.encode(responses, multi_hints=True)
             except Exception as e:
                 print(f"[EXEC]: {e=}")
                 return encoder.encode(Error("ERR EXEC without MULTI"))
             finally:
-                _multi_cleanup()
+                _flush_txn()
 
-        in_txn = client_id in multi_wait  # this is the one that has the transaction
         if msg[0].upper() == b"MULTI":
-            multi_wait[client_id] = now
-        if (in_txn and msg[0].upper() in MAP_CALL_FN) or (msg[0].upper() == b"MULTI"):
+            _start_txn()
+
+        if (_check_if_in_txn() and msg[0].upper() in MAP_CALL_FN) or (
+            msg[0].upper() == b"MULTI"
+        ):
             try:
                 resp = multi(msg, kv, client_id)
                 return encoder.encode(resp, hint="simple")
             except Exception as e:
+                print(e)
                 return encoder.encode(Error(e))
+
+    if isinstance(msg, list) and msg[0].upper() == b"WATCH":
+        _store_snapshot()
+        keys_watched = msg[1:]
+        encoder = RespEncoder()
+        return encoder.encode("OK", hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"ECHO":
         encoder = RespEncoder()
@@ -291,25 +326,20 @@ async def _resp_protocol(
 async def _message_handler(
     msg: bytes,
     kv: dict,
-    client_id: str,
     blpop_wait: dict,
+    client_id: str,
     now: float,
-    bl_xread_wait: dict,
-    multi_wait: dict,
 ) -> bytes | None:
     if b"PING" in msg:
         return b"+PONG\r\n"
-    return await _resp_protocol(
-        msg, kv, client_id, blpop_wait, now, bl_xread_wait, multi_wait
-    )
+    return await _resp_protocol(msg, kv, blpop_wait, client_id, now)
 
 
 async def main() -> None:
-    kv = {}
-    blpop_wait = {}
-    bl_xread_wait = {}
-    multi_wait = {}
-    cc = partial(client_connected, kv, blpop_wait, bl_xread_wait, multi_wait)
+    kv = {"MULTI": dict()}
+    blpop_wait = dict()
+    cc = partial(client_connected, kv, blpop_wait)
+
     server = await asyncio.start_server(
         cc,
         host="localhost",
