@@ -14,12 +14,13 @@ async def incr(msg: bytes, kv: dict, *args, **kwargs):
                 "ttl": -1,
             }
         else:
+            v = get_primitive_val(kv[key]["value"]) + 1
             kv[key] = {
                 "_kind": get_primitive_type(kv[key]["value"]),
-                "value": to_bytes(get_primitive_val(kv[key]["value"]) + 1),
+                "value": to_bytes(v),
                 "ttl": -1,
             }
-        return get_primitive_val(kv[key]["value"])
+        return {key: kv[key]}, get_primitive_val(kv[key]["value"])
     except TypeError:
         raise TypeError("ERR value is not an integer or out of range")
     finally:

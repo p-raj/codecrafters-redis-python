@@ -1,10 +1,10 @@
 def xrange_(msg: bytes, kv: dict, *args, **kwargs) -> list | None:
-    k = msg[1]
-    if k not in kv:
+    key = msg[1]
+    if key not in kv:
         return None
-    values = kv[k]["value"]
+    values = kv[key]["value"]
     if not values:
-        return None
+        return key, None
 
     if msg[2] == b"-" or msg[2] == b"0-0":
         srt, srt_seq = values[0][0].split(b"-")
@@ -41,4 +41,4 @@ def xrange_(msg: bytes, kv: dict, *args, **kwargs) -> list | None:
         for k, v in val[1].items():
             r.append([k, v])
         resp.append(r)
-    return resp
+    return {key: resp}, resp

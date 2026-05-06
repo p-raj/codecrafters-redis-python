@@ -1,15 +1,12 @@
-from app.utils.literal_eval import to_bytes
-
-
 def getk(msg: bytes, kv: dict, now: float, *args, **kwargs):
-    k = msg[1]
-    v = kv.get(k)
+    key = msg[1]
+    v = kv.get(key)
     if not v:
-        return None
+        return {key: None}, None
     else:
         ttl = v.get("ttl")
         print(now, ttl, ttl >= now)
         if ttl == -1 or (ttl >= now):
-            return to_bytes(v["value"])
+            return {key: kv[key]}, kv[key]["value"]
         else:
-            return None
+            return {key: None}, None

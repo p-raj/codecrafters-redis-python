@@ -33,12 +33,12 @@ def xread(
         # values.append((k, kv[k].get('value', [])))
         if not kv[k]["value"]:
             continue
-        if not k in streams:
+        if k not in streams:
             streams[k] = list()
         streams[k].extend(kv[k]["value"])
 
     if not streams:
-        return None
+        return {}, None
     # values = tuple:(stream-key, [data])
     # [KV]: {b'orange': {'_kind': 'stream', 'value': [(b'0-1', {b'temperature': b'78'})]}}
     start_idx = 2
@@ -105,4 +105,4 @@ def xread(
                 resp.extend([stream_key, [[val[0], rvs]]])
         if resp:
             response.append(resp)
-    return response
+    return {}, response

@@ -12,8 +12,8 @@ def blpop(msg: bytes, kv: dict, *args, **kwargs) -> tuple(str, Any, int):
             timeout = float(msg[-1])
 
     if not len(larr):
-        return lname, elem, timeout
+        return {lname: elem}, timeout
 
     elem = larr.pop(0)
     kv[lname] = larr
-    return lname, elem, timeout
+    return {lname: elem}, timeout

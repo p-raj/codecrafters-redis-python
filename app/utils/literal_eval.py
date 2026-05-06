@@ -21,15 +21,13 @@ def get_primitive_type(v: bytes) -> Literal["number", "float", "string"]:
     return _kind
 
 
-def get_primitive_val(v: bytes | int | float) -> int | float:
+def get_primitive_val(v: bytes | int | float) -> int | float | None:
     if isinstance(v, bytes):
         v = v.decode()
-    v_ = v
     try:
-        v_ = ast.literal_eval(v_)
+        return ast.literal_eval(v)
     except Exception as e:
-        print(f"get_primitive_val | {e}")
-    return v_
+        print(f"[Exception] <get_primitive_val> | {e}")
 
 
 def to_bytes(v: int | float) -> bytes:

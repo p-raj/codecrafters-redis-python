@@ -1,3 +1,4 @@
+from copy import deepcopy
 import asyncio
 import inspect
 from functools import partial
@@ -14,40 +15,180 @@ async def client_connected(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
+    multi_wait = None
+    kv_watched = {}
+    client_snapshot = {}
+    client_id = uuid.uuid4().hex
+
     try:
-        client_id = uuid.uuid4().hex
+        # snapshot
+        def _load_snapshot() -> dict:
+            nonlocal client_snapshot
+            return client_snapshot
+
+        def _init_snapshot() -> dict:
+            nonlocal client_snapshot
+            nonlocal kv
+            client_snapshot = kv.copy()
+            return client_snapshot
+
+        def _update_snapshot(res_kv) -> dict:
+            nonlocal client_snapshot
+            client_snapshot.update(res_kv)
+            return client_snapshot
+
+        def _discard_snapshot() -> dict:
+            nonlocal client_snapshot
+            client_snapshot = dict()
+            return client_snapshot
+
+        def _flush_snapshot():
+            nonlocal client_snapshot
+            nonlocal kv
+            kv.update(client_snapshot)
+
+        def _compare_snapshot(comp_key: bytes) -> bool:
+            nonlocal client_snapshot
+            nonlocal kv
+            return (
+                (comp_key in kv and comp_key in client_snapshot)
+                and (kv[comp_key] == client_snapshot[comp_key])
+                or (comp_key not in kv or comp_key not in client_snapshot)
+            )
+
+        # multi
+        def _init_multi_wait() -> list:
+            nonlocal multi_wait
+            multi_wait = list()
+            return multi_wait
+
+        def _load_multi_wait() -> list | None:
+            nonlocal multi_wait
+            return multi_wait
+
+        def _iter_multi_wait() -> list | None:
+            nonlocal multi_wait
+            return iter(multi_wait)
+
+        def _update_multi_wait(msg) -> list:
+            nonlocal multi_wait
+            multi_wait.append(msg)
+            return multi_wait
+
+        def _discard_multi_wait() -> None:
+            nonlocal multi_wait
+            multi_wait = None
+            print(f"<_discard_multi_wait> | {multi_wait=}")
+            return multi_wait
+
+        # watch
+        def _load_kv_watched() -> dict:
+            nonlocal kv_watched
+            return kv_watched
+
+        def _update_kv_watched(key, val=None) -> dict:
+            nonlocal kv_watched
+            if val:
+                kv_watched[key] = val
+            else:
+                kv_watched[key] = deepcopy(kv[key]) if key in kv else None
+            return kv_watched
+
         while True:
             data = await reader.read(1024)
             if not data:
                 print("Client Disconnected")
                 break
-            print(f"[PAYLOAD]: {data}")
+            now_ = time.time()
+            print(f"[Client Id]: {client_id} | [PAYLOAD]: {data} | [AT]: {now_}")
             response = await _message_handler(
-                data, kv, blpop_wait, client_id, time.time()
+                data,
+                kv,
+                blpop_wait,
+                client_id,
+                now_,
+                {
+                    "snap": [
+                        _init_snapshot,
+                        _load_snapshot,
+                        _compare_snapshot,
+                        _update_snapshot,
+                        _flush_snapshot,
+                        _discard_snapshot,
+                    ],
+                    "multi": [
+                        _init_multi_wait,
+                        _load_multi_wait,
+                        _iter_multi_wait,
+                        _update_multi_wait,
+                        # X
+                        _discard_multi_wait,
+                    ],
+                    "watch": [
+                        _load_kv_watched,
+                        _update_kv_watched,
+                    ],
+                },
             )
-            print(f"[RESPONSE]: {response}")
+            print(f"[RESP][KV]: {kv}")
+            print(f"[RESP]: {response}")
             writer.write(response)
             await writer.drain()
     finally:
+        multi_wait = None
         client_id = None
+
         writer.close()
         await writer.wait_closed()
 
 
 MAP_CALL_FN = {
     # b"ECHO": () #inline # RO
-    b"SET": setk,
-    b"GET": getk,  # RO
-    b"RPUSH": push,
-    b"LPUSH": push,
-    b"LRANGE": lrange,  # RO
+    b"SET": {
+        "_kind": "w",
+        "fn": setk,
+        "get_key": lambda x: x[1],
+    },
+    b"GET": {
+        "_kind": "r",
+        "fn": getk,
+        "get_key": lambda x: x[1],
+    },
+    b"RPUSH": {
+        "_kind": "w",
+        "fn": push,
+        "get_key": lambda x: x[1],
+    },
+    b"LPUSH": {
+        "_kind": "w",
+        "fn": push,
+        "get_key": lambda x: x[1],
+    },
+    b"LRANGE": {
+        "_kind": "r",
+        "fn": lrange,
+        "get_key": lambda x: x[1],
+    },  # RO
     # b"LLEN": (), #inline # RO
-    b"LPOP": pop,
+    b"LPOP": {
+        "_kind": "w",
+        "fn": pop,
+        "get_key": lambda x: x[1],
+    },
     # b"TYPE": (), #inline # RO
-    b"XADD": xadd,
+    b"XADD": {
+        "_kind": "w",
+        "fn": xadd,
+        "get_key": lambda x: x[1],
+    },
     # b"XRANGE": xrange_, # RO
+    # note there could be multiple keys in XREAD
     # b"XREAD": () # blocking # RO
-    b"INCR": incr,
+    b"INCR": {
+        "_kind": "w",
+        "fn": incr,
+        "get_key": lambda x: x[1],
+    },
 }
 
 MAP_CALL_RESPONSE = {
@@ -67,60 +208,51 @@ MAP_CALL_RESPONSE = {
 }
 
 
-async def _resp_protocol(
-    payload: bytes, kv: dict, blpop_wait: dict, client_id: str, now: float
+async def _message_handler(
+    payload: bytes,
+    kv: dict,
+    blpop_wait: dict,
+    client_id: str,
+    now: float,
+    callbacks: list,
 ):
     parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
-    print(f"[PARSED]: {msg} | [Client Id]: {client_id} | [AT]: {now}")
-    print(f"[KV]: {kv}")
-
-    print(f"[BLPOP]: {blpop_wait}")
+    print(f"[REQ] [PARSED]: {msg}")
+    print(f"[REQ] [KV]: {kv}")
 
     bl_xread_wait = dict()
-    print(f"[XREAD]: {bl_xread_wait}")
 
-    is_in_transaction = kv["MULTI"].get(client_id, False) is not False
+    (
+        _init_multi_wait,
+        _load_multi_wait,
+        _iter_multi_wait,
+        _update_multi_wait,
+        _discard_multi_wait,
+    ) = callbacks["multi"]
 
-    # transactions would need their own client snapshots
-    client_snapshot = None
-    print(f"[SNAP]: {client_snapshot}")
+    (
+        _init_snapshot,
+        _load_snapshot,
+        _compare_snapshot,
+        _update_snapshot,
+        _flush_snapshot,
+        _discard_snapshot,
+    ) = callbacks["snap"]
 
-    keys_watched = list()
-    print(f"[WATCH]: {keys_watched}")
+    _load_kv_watched, _update_kv_watched = callbacks["watch"]
 
     def _check_if_in_txn():
-        nonlocal is_in_transaction
-        return is_in_transaction
+        return _load_multi_wait() is not None
 
-    def _start_txn():
-        nonlocal is_in_transaction
-        is_in_transaction = True
+    def _discard_txn():
+        _discard_multi_wait()
+        _discard_snapshot()
 
     def _flush_txn():
-        nonlocal is_in_transaction
-        kv["MULTI"].pop(client_id, None)
-        is_in_transaction = False
-
-    def _store_snapshot():
-        nonlocal client_snapshot
-        nonlocal kv
-        client_snapshot = kv.copy()
-
-    def _discard_snapshot():
-        nonlocal client_snapshot
-        client_snapshot = None
-
-    def _compare_snapshot(comp_key: bytes) -> bool:
-        nonlocal client_snapshot
-        nonlocal kv
-
-        return (
-            (comp_key in kv and comp_key in client_snapshot)
-            and (kv[comp_key] == client_snapshot[comp_key])
-            or (comp_key not in kv or comp_key not in client_snapshot)
-        )
+        _flush_snapshot()
+        _discard_multi_wait()
 
     if (
         _check_if_in_txn()
@@ -131,57 +263,96 @@ async def _resp_protocol(
         encoder = RespEncoder()
         if msg[0].upper() == b"DISCARD":
             try:
-                kv["MULTI"][client_id]
+                if not _check_if_in_txn():
+                    raise Exception("DISCARD without MULTI")
                 return encoder.encode("OK", hint="simple")
-            except Exception as e:
-                print(f"[DISCARD]: {e=}")
+            except Exception:
                 return encoder.encode(Error("ERR DISCARD without MULTI"))
             finally:
-                _flush_txn()
+                _discard_txn()
 
         if msg[0].upper() == b"EXEC":
             try:
+                if not _check_if_in_txn():
+                    raise Exception("EXEC without MULTI")
                 responses = []
-                for msg in kv["MULTI"][client_id]:
-                    fn = MAP_CALL_FN[msg[0].upper()]
+                _init_snapshot()
+                # snapshot of db
+                snap_kv = _load_snapshot()
+                watch_kv = _load_kv_watched()
+                print(f"EXEC <1> | {snap_kv=}")
+                print(f"EXEC <2> | {watch_kv=}")
+                for msg in _iter_multi_wait():
+                    if not msg:
+                        # this is the None when we initilized multi
+                        continue
+                    fn = MAP_CALL_FN[msg[0].upper()]["fn"]
+                    key = MAP_CALL_FN[msg[0].upper()]["get_key"](msg)
+                    is_w = MAP_CALL_FN[msg[0].upper()]["_kind"] == "w"
+                    hint = MAP_CALL_RESPONSE[msg[0].upper()]["hint"]
+                    res_kv = {}
                     try:
                         if inspect.iscoroutinefunction(fn):
-                            res = await fn(msg, kv, now)
+                            res_kv, res = await fn(msg, snap_kv, now)
                         else:
-                            res = fn(msg, kv, now)
-                        responses.append(
-                            (res, MAP_CALL_RESPONSE[msg[0].upper()]["hint"])
-                        )
+                            res_kv, res = fn(msg, snap_kv, now)
+                        # this got updated
+                        if is_w:
+                            snap_kv = _update_snapshot(res_kv)
+                            # extract what got updated
+                            key, val = list(res_kv.items())[0]
+                            print(f"EXEC <3> | {key=} : {val=}")
+                            print(f"EXEC <4> | {watch_kv=}")
+                            print(f"EXEC <5> | {(key in watch_kv)=}")
+                            if watch_kv and key in watch_kv:
+                                if not _compare_snapshot(key):
+                                    raise ValueError
+                            watch_kv = _update_kv_watched(key, val)
+                        print(f"EXEC <6> | {watch_kv=}")
+                        print(f"EXEC <7> | {snap_kv=}")
+                        for k, v in watch_kv.items():
+                            if k in snap_kv and snap_kv[k] != v:
+                                raise ValueError
+                        responses.append((res, hint))
                     except TypeError as e:
                         responses.append((Error(e), None))
+                    except ValueError:
+                        _discard_txn()
+                        return encoder.encode([], hint="nil")
                 return encoder.encode(responses, multi_hints=True)
-            except Exception as e:
-                print(f"[EXEC]: {e=}")
+            except Exception:
+                _discard_txn()
                 return encoder.encode(Error("ERR EXEC without MULTI"))
             finally:
                 _flush_txn()
 
         if msg[0].upper() == b"MULTI":
-            _start_txn()
+            _init_multi_wait()
 
         if (_check_if_in_txn() and msg[0].upper() in MAP_CALL_FN) or (
             msg[0].upper() == b"MULTI"
         ):
             try:
-                resp = multi(msg, kv, client_id)
+                msg, resp = multi(msg, kv, client_id, _load_multi_wait())
+                _update_multi_wait(msg)
                 return encoder.encode(resp, hint="simple")
             except Exception as e:
-                print(e)
                 return encoder.encode(Error(e))
 
     if isinstance(msg, list) and msg[0].upper() == b"WATCH":
         encoder = RespEncoder()
         if _check_if_in_txn():
             return encoder.encode(Error("ERR WATCH inside MULTI is not allowed"))
-        _store_snapshot()
-        keys_watched = msg[1:]
+        for key in msg[1:]:
+            _update_kv_watched(key)
         return encoder.encode("OK", hint="simple")
 
+    # inline
+    if isinstance(msg, list) and msg[0].upper() == b"PING":
+        encoder = RespEncoder()
+        return encoder.encode("PONG", hint="simple")
+
+    # inline
     if isinstance(msg, list) and msg[0].upper() == b"ECHO":
         encoder = RespEncoder()
         response = bytearray()
@@ -190,32 +361,33 @@ async def _resp_protocol(
         return bytes(response)
 
     if isinstance(msg, list) and msg[0].upper() == b"SET":
-        has_set = setk(msg, kv, now)
+        _, has_set = setk(msg, kv, now)
         encoder = RespEncoder()
         return encoder.encode(has_set, hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"GET":
-        val_or_none = getk(msg, kv, now)
+        _, val_or_none = getk(msg, kv, now)
         encoder = RespEncoder()
         return encoder.encode(val_or_none)
 
     if isinstance(msg, list) and msg[0].upper() in (b"RPUSH", b"LPUSH"):
-        arr = push(msg, kv)
+        _, arr = push(msg, kv)
         encoder = RespEncoder()
         return encoder.encode(len(arr))
 
     if isinstance(msg, list) and msg[0].upper() == b"LRANGE":
-        arr = lrange(msg, kv)
+        _, arr = lrange(msg, kv)
         encoder = RespEncoder()
         return encoder.encode(arr)
 
+    # inline
     if isinstance(msg, list) and msg[0].upper() == b"LLEN":
         lname = msg[1]
         larr = kv.get(lname, [])
         return RespEncoder().encode(len(larr))
 
     if isinstance(msg, list) and msg[0].upper() == b"LPOP":
-        elem = pop(msg, kv)
+        _, elem = pop(msg, kv)
         encoder = RespEncoder()
         return encoder.encode(elem)
 
@@ -235,7 +407,9 @@ async def _resp_protocol(
 
         # --
         while True:
-            lname, elem, timeout = blpop(msg, kv)
+            resp_kv, timeout = blpop(msg, kv)
+            lname = list(resp_kv.keys())[0]
+            elem = list(resp_kv.values())[0]
             _update_client_list(lname, client_id, timeout)
             for cid in blpop_wait[lname].keys():
                 if cid != client_id:
@@ -253,6 +427,7 @@ async def _resp_protocol(
             wait_time += sleep_time
             timeout -= 1
 
+    # inline
     if isinstance(msg, list) and msg[0].upper() == b"TYPE":
         key = msg[1]
         kind = kv.get(key, {"_kind": None}).get("_kind", None)
@@ -266,7 +441,7 @@ async def _resp_protocol(
         # "1526919030474-0"
         encoder = RespEncoder()
         try:
-            key = xadd(msg, kv, now)
+            _, key = xadd(msg, kv, now)
             return encoder.encode(key)
         except Exception as e:
             print(e)
@@ -274,7 +449,8 @@ async def _resp_protocol(
 
     if isinstance(msg, list) and msg[0].upper() == b"XRANGE":
         encoder = RespEncoder()
-        return encoder.encode(xrange_(msg, kv))
+        _, res = xrange_(msg, kv)
+        return encoder.encode(res)
 
     if isinstance(msg, list) and msg[0].upper() == b"XREAD":
         sleep_time = 0.001
@@ -303,7 +479,7 @@ async def _resp_protocol(
             msg = [msg[0]] + msg[3:]
         encoder = RespEncoder()
         while True:
-            resp = xread(msg, kv, now, is_blocking)
+            _, resp = xread(msg, kv, now, is_blocking)
             if not is_blocking:
                 return encoder.encode(resp, hint=("nil" if not resp else ""))
 
@@ -319,26 +495,14 @@ async def _resp_protocol(
     if isinstance(msg, list) and msg[0].upper() == b"INCR":
         encoder = RespEncoder()
         try:
-            resp = await incr(msg, kv)
+            _, resp = await incr(msg, kv)
             return encoder.encode(resp)
         except Exception as e:
             return encoder.encode(Error(e))
 
 
-async def _message_handler(
-    msg: bytes,
-    kv: dict,
-    blpop_wait: dict,
-    client_id: str,
-    now: float,
-) -> bytes | None:
-    if b"PING" in msg:
-        return b"+PONG\r\n"
-    return await _resp_protocol(msg, kv, blpop_wait, client_id, now)
-
-
 async def main() -> None:
-    kv = {"MULTI": dict()}
+    kv = {}
     blpop_wait = dict()
     cc = partial(client_connected, kv, blpop_wait)
 

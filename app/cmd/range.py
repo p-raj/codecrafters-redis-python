@@ -1,10 +1,10 @@
 def lrange(msg, kv, *args, **kwargs):
-    lname = msg[1]
+    key = msg[1]
     start = int(msg[2].decode())
     end = int(msg[3].decode())
-    larr = kv.get(lname)
+    larr = kv.get(key)
     if not larr or start >= len(larr):
-        return []
+        return {key: []}, []
     else:
         if start < 0:
             s = len(larr) + start
@@ -17,4 +17,4 @@ def lrange(msg, kv, *args, **kwargs):
             if e < 0:
                 e = 0
             end = e
-        return larr[start : end + 1]
+        return {key: larr[start : end + 1]}, larr[start : end + 1]

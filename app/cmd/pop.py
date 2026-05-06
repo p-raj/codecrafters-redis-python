@@ -1,6 +1,6 @@
 def pop(msg: bytes, kv: dict, *args, **kwargs):
-    lname = msg[1]
-    larr = kv.get(lname, [])
+    key = msg[1]
+    larr = kv.get(key, [])
     elem = None
     if not len(larr):
         return None
@@ -12,9 +12,9 @@ def pop(msg: bytes, kv: dict, *args, **kwargs):
         elif splice_at < 0:
             splice_at = 0
         pop_, rem_ = larr[:splice_at], larr[splice_at:]
-        kv[lname] = rem_
-        return pop_
+        kv[key] = rem_
+        return {key: pop_}, pop_
     else:
         elem = larr.pop(0)
-        kv[lname] = larr
-        return elem
+        kv[key] = larr
+        return {key: elem}, elem

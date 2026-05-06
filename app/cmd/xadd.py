@@ -151,11 +151,11 @@ def _handle_stream_key(value: list, stream_key: bytes, now: float) -> bytes:
 def xadd(msg: bytes, kv: dict, now: float) -> bytes:
     # XADD stream_key 1526919030474-0 temperature 36 humidity 95
     # "1526919030474-0"
-    k = msg[1]
-    if k not in kv:
-        kv[k] = {"_kind": "stream", "value": list()}
+    key = msg[1]
+    if key not in kv:
+        kv[key] = {"_kind": "stream", "value": list()}
     try:
-        stream_key = _handle_stream_key(kv[k]["value"], msg[2], now)
+        stream_key = _handle_stream_key(kv[key]["value"], msg[2], now)
     except Exception as e:
         raise e
     i = 3
@@ -163,5 +163,5 @@ def xadd(msg: bytes, kv: dict, now: float) -> bytes:
     while i < len(msg):
         set_kv[msg[i]] = msg[i + 1]
         i += 2
-    kv[k]["value"].append((stream_key, set_kv, now))
-    return stream_key
+    kv[key]["value"].append((stream_key, set_kv, now))
+    return {key: kv[key]}, stream_key

@@ -1,9 +1,9 @@
 def push(msg: bytes, kv: dict, *args, **kwargs):
     rev_ = msg[0].upper() == b"LPUSH"
-    lname = msg[1]
-    larr = kv.get(lname, [])
+    key = msg[1]
+    larr = kv.get(key, [])
     if not larr:
-        kv[lname] = larr
+        kv[key] = larr
     count_vals = len(msg) - 2
     i = 2
     vals = []
@@ -14,8 +14,8 @@ def push(msg: bytes, kv: dict, *args, **kwargs):
     if rev_:
         vals.reverse()
         vals.extend(larr)
-        kv[lname] = vals
+        kv[key] = vals
     else:
         larr.extend(vals)
-        kv[lname] = larr
-    return kv[lname]
+        kv[key] = larr
+    return {key: kv[key]}, kv[key]
