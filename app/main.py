@@ -94,6 +94,10 @@ async def client_connected(
                 kv_watched[key] = deepcopy(kv[key]) if key in kv else None
             return kv_watched
 
+        def _clear_kv_watched() -> None:
+            nonlocal kv_watched
+            kv_watched = dict()
+
         while True:
             data = await reader.read(1024)
             if not data:
@@ -127,6 +131,7 @@ async def client_connected(
                     "watch": [
                         _load_kv_watched,
                         _update_kv_watched,
+                        _clear_kv_watched,
                     ],
                 },
             )
@@ -241,7 +246,7 @@ async def _message_handler(
         _discard_snapshot,
     ) = callbacks["snap"]
 
-    _load_kv_watched, _update_kv_watched = callbacks["watch"]
+    _load_kv_watched, _update_kv_watched, _clear_kv_watched = callbacks["watch"]
 
     def _check_if_in_txn():
         return _load_multi_wait() is not None
@@ -249,6 +254,7 @@ async def _message_handler(
     def _discard_txn():
         _discard_multi_wait()
         _discard_snapshot()
+        _clear_kv_watched()
 
     def _flush_txn():
         _flush_snapshot()
@@ -345,6 +351,11 @@ async def _message_handler(
             return encoder.encode(Error("ERR WATCH inside MULTI is not allowed"))
         for key in msg[1:]:
             _update_kv_watched(key)
+        return encoder.encode("OK", hint="simple")
+
+    if isinstance(msg, list) and msg[0].upper() == b"UNWATCH":
+        encoder = RespEncoder()
+        _clear_kv_watched()
         return encoder.encode("OK", hint="simple")
 
     # inline
