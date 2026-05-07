@@ -22,32 +22,32 @@ async def client_connected(
 
     try:
         # snapshot
-        def _load_snapshot() -> dict:
+        async def _load_snapshot() -> dict:
             nonlocal client_snapshot
             return client_snapshot
 
-        def _init_snapshot() -> dict:
+        async def _init_snapshot() -> dict:
             nonlocal client_snapshot
             nonlocal kv
             client_snapshot = kv.copy()
             return client_snapshot
 
-        def _update_snapshot(res_kv) -> dict:
+        async def _update_snapshot(res_kv) -> dict:
             nonlocal client_snapshot
             client_snapshot.update(res_kv)
             return client_snapshot
 
-        def _discard_snapshot() -> dict:
+        async def _discard_snapshot() -> dict:
             nonlocal client_snapshot
             client_snapshot = dict()
             return client_snapshot
 
-        def _flush_snapshot():
+        async def _flush_snapshot():
             nonlocal client_snapshot
             nonlocal kv
             kv.update(client_snapshot)
 
-        def _compare_snapshot(comp_key: bytes) -> bool:
+        async def _compare_snapshot(comp_key: bytes) -> bool:
             nonlocal client_snapshot
             nonlocal kv
             return (
@@ -57,36 +57,35 @@ async def client_connected(
             )
 
         # multi
-        def _init_multi_wait() -> list:
+        async def _init_multi_wait() -> list:
             nonlocal multi_wait
             multi_wait = list()
             return multi_wait
 
-        def _load_multi_wait() -> list | None:
+        async def _load_multi_wait() -> list | None:
             nonlocal multi_wait
             return multi_wait
 
-        def _iter_multi_wait() -> list | None:
+        async def _iter_multi_wait() -> list | None:
             nonlocal multi_wait
             return iter(multi_wait)
 
-        def _update_multi_wait(msg) -> list:
+        async def _update_multi_wait(msg) -> list:
             nonlocal multi_wait
             multi_wait.append(msg)
             return multi_wait
 
-        def _discard_multi_wait() -> None:
+        async def _discard_multi_wait() -> None:
             nonlocal multi_wait
             multi_wait = None
-            print(f"<_discard_multi_wait> | {multi_wait=}")
             return multi_wait
 
         # watch
-        def _load_kv_watched() -> dict:
+        async def _load_kv_watched() -> dict:
             nonlocal kv_watched
             return kv_watched
 
-        def _update_kv_watched(key, val=None) -> dict:
+        async def _update_kv_watched(key, val=None) -> dict:
             nonlocal kv_watched
             if val:
                 kv_watched[key] = val
@@ -94,7 +93,7 @@ async def client_connected(
                 kv_watched[key] = deepcopy(kv[key]) if key in kv else None
             return kv_watched
 
-        def _clear_kv_watched() -> None:
+        async def _discard_kv_watched() -> None:
             nonlocal kv_watched
             kv_watched = dict()
 
@@ -131,7 +130,7 @@ async def client_connected(
                     "watch": [
                         _load_kv_watched,
                         _update_kv_watched,
-                        _clear_kv_watched,
+                        _discard_kv_watched,
                     ],
                 },
             )
@@ -246,22 +245,22 @@ async def _message_handler(
         _discard_snapshot,
     ) = callbacks["snap"]
 
-    _load_kv_watched, _update_kv_watched, _clear_kv_watched = callbacks["watch"]
+    _load_kv_watched, _update_kv_watched, _discard_kv_watched = callbacks["watch"]
 
-    def _check_if_in_txn():
-        return _load_multi_wait() is not None
+    async def _check_if_in_txn():
+        return await _load_multi_wait() is not None
 
-    def _discard_txn():
-        _discard_multi_wait()
-        _discard_snapshot()
-        _clear_kv_watched()
+    async def _discard_txn():
+        await _discard_multi_wait()
+        await _discard_snapshot()
+        await _discard_kv_watched()
 
-    def _flush_txn():
-        _flush_snapshot()
-        _discard_multi_wait()
+    async def _flush_txn():
+        await _flush_snapshot()
+        await _discard_multi_wait()
 
     if (
-        _check_if_in_txn()
+        await _check_if_in_txn()
         or (isinstance(msg, list) and msg[0].upper() == b"MULTI")
         or (isinstance(msg, list) and msg[0].upper() == b"EXEC")
         or (isinstance(msg, list) and msg[0].upper() == b"DISCARD")
@@ -269,26 +268,24 @@ async def _message_handler(
         encoder = RespEncoder()
         if msg[0].upper() == b"DISCARD":
             try:
-                if not _check_if_in_txn():
+                if not await _check_if_in_txn():
                     raise Exception("DISCARD without MULTI")
                 return encoder.encode("OK", hint="simple")
             except Exception:
                 return encoder.encode(Error("ERR DISCARD without MULTI"))
             finally:
-                _discard_txn()
+                await _discard_txn()
 
         if msg[0].upper() == b"EXEC":
             try:
-                if not _check_if_in_txn():
+                if not await _check_if_in_txn():
                     raise Exception("EXEC without MULTI")
                 responses = []
-                _init_snapshot()
+                await _init_snapshot()
                 # snapshot of db
-                snap_kv = _load_snapshot()
-                watch_kv = _load_kv_watched()
-                print(f"EXEC <1> | {snap_kv=}")
-                print(f"EXEC <2> | {watch_kv=}")
-                for msg in _iter_multi_wait():
+                snap_kv = await _load_snapshot()
+                watch_kv = await _load_kv_watched()
+                for msg in await _iter_multi_wait():
                     if not msg:
                         # this is the None when we initilized multi
                         continue
@@ -304,18 +301,13 @@ async def _message_handler(
                             res_kv, res = fn(msg, snap_kv, now)
                         # this got updated
                         if is_w:
-                            snap_kv = _update_snapshot(res_kv)
+                            snap_kv = await _update_snapshot(res_kv)
                             # extract what got updated
                             key, val = list(res_kv.items())[0]
-                            print(f"EXEC <3> | {key=} : {val=}")
-                            print(f"EXEC <4> | {watch_kv=}")
-                            print(f"EXEC <5> | {(key in watch_kv)=}")
                             if watch_kv and key in watch_kv:
-                                if not _compare_snapshot(key):
+                                if not await _compare_snapshot(key):
                                     raise ValueError
-                            watch_kv = _update_kv_watched(key, val)
-                        print(f"EXEC <6> | {watch_kv=}")
-                        print(f"EXEC <7> | {snap_kv=}")
+                            watch_kv = await _update_kv_watched(key, val)
                         for k, v in watch_kv.items():
                             if k in snap_kv and snap_kv[k] != v:
                                 raise ValueError
@@ -323,39 +315,39 @@ async def _message_handler(
                     except TypeError as e:
                         responses.append((Error(e), None))
                     except ValueError:
-                        _discard_txn()
+                        await _discard_txn()
                         return encoder.encode([], hint="nil")
                 return encoder.encode(responses, multi_hints=True)
             except Exception:
-                _discard_txn()
+                await _discard_txn()
                 return encoder.encode(Error("ERR EXEC without MULTI"))
             finally:
-                _flush_txn()
+                await _flush_txn()
 
         if msg[0].upper() == b"MULTI":
-            _init_multi_wait()
+            await _init_multi_wait()
 
-        if (_check_if_in_txn() and msg[0].upper() in MAP_CALL_FN) or (
+        if (await _check_if_in_txn() and msg[0].upper() in MAP_CALL_FN) or (
             msg[0].upper() == b"MULTI"
         ):
             try:
-                msg, resp = multi(msg, kv, client_id, _load_multi_wait())
-                _update_multi_wait(msg)
+                msg, resp = multi(msg, kv, client_id, await _load_multi_wait())
+                await _update_multi_wait(msg)
                 return encoder.encode(resp, hint="simple")
             except Exception as e:
                 return encoder.encode(Error(e))
 
     if isinstance(msg, list) and msg[0].upper() == b"WATCH":
         encoder = RespEncoder()
-        if _check_if_in_txn():
+        if await _check_if_in_txn():
             return encoder.encode(Error("ERR WATCH inside MULTI is not allowed"))
         for key in msg[1:]:
-            _update_kv_watched(key)
+            await _update_kv_watched(key)
         return encoder.encode("OK", hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"UNWATCH":
         encoder = RespEncoder()
-        _clear_kv_watched()
+        await _discard_kv_watched()
         return encoder.encode("OK", hint="simple")
 
     # inline
@@ -512,7 +504,24 @@ async def _message_handler(
             return encoder.encode(Error(e))
 
 
+from argparse import ArgumentParser  # noqa
+
+
 async def main() -> None:
+
+    parser = ArgumentParser()
+    parser.add_argument(
+        "-p",
+        "--port",
+        dest="port",
+        help="start on specified PORT",
+        metavar="PORT",
+        type=int,
+        default=6379,
+    )
+    args = parser.parse_args()
+    print(args)
+
     kv = {}
     blpop_wait = dict()
     cc = partial(client_connected, kv, blpop_wait)
@@ -520,7 +529,7 @@ async def main() -> None:
     server = await asyncio.start_server(
         cc,
         host="localhost",
-        port=6379,
+        port=args.port,
     )
 
     async with server:
