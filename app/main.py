@@ -1,3 +1,4 @@
+from argparse import ArgumentParser
 from copy import deepcopy
 import asyncio
 import inspect
@@ -518,7 +519,25 @@ async def _message_handler(
         return encoder.encode("\r\n".join(resp))
 
 
-from argparse import ArgumentParser  # noqa
+async def slave_bootstrap(replica_of):
+    master, port = replica_of.split(" ")
+    print(f"[SLAVE]: sending to master | {master}:{port}")
+    reader, writer = await asyncio.open_connection(master, int(port))
+    req = ["PING"]
+    encoder = RespEncoder()
+    writer.write(encoder.encode(req))
+    await writer.drain()
+
+    payload = await reader.read(1024)
+    parser = RespParser()
+    parser.feed(payload)
+    msg = parser.parse()
+    print(f"[SLAVE]: Received: {msg}")
+
+    # 5. Close the connection
+    print("[SLAVE]: Closing connection...")
+    writer.close()
+    await writer.wait_closed()
 
 
 async def main() -> None:
@@ -541,7 +560,6 @@ async def main() -> None:
         metavar="Replication",
     )
     args = parser.parse_args()
-    print(args)
 
     kv = {}
     meta = {
@@ -556,16 +574,23 @@ async def main() -> None:
             },
         }
     }
+
     blpop_wait = dict()
     cc = partial(client_connected, kv, meta, blpop_wait)
 
+    print(meta)
     server = await asyncio.start_server(
         cc,
         host="localhost",
         port=args.port,
     )
 
+    if args.replica_of:
+        print("CLIENT slave_bootstrap")
+        await slave_bootstrap(args.replica_of)
+
     async with server:
+        print("STARTING SERVER")
         await server.serve_forever()
 
 
