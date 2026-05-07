@@ -519,20 +519,47 @@ async def _message_handler(
         return encoder.encode("\r\n".join(resp))
 
 
-async def slave_bootstrap(replica_of):
+async def slave_bootstrap(meta: dict):
+    replica_of = meta["replication"]["slave"]["replica_of"]
+    _, serving_port = (
+        meta["replication"]["info"]["host"],
+        meta["replication"]["info"]["port"],
+    )
     master, port = replica_of.split(" ")
+    parser = RespParser()
+
     print(f"[SLAVE]: sending to master | {master}:{port}")
     reader, writer = await asyncio.open_connection(master, int(port))
+    # ping the server
     req = ["PING"]
     encoder = RespEncoder()
     writer.write(encoder.encode(req))
     await writer.drain()
 
     payload = await reader.read(1024)
-    parser = RespParser()
     parser.feed(payload)
     msg = parser.parse()
-    print(f"[SLAVE]: Received: {msg}")
+    print(f"[SLAVE]: [PING] Received: {msg}")
+    if msg.upper() == b"PONG":
+        # REPLCONF listening-port <PORT>
+        req = ["REPLCONF", "listening-port", f"{serving_port}"]
+        encoder = RespEncoder()
+        writer.write(encoder.encode(req))
+        await writer.drain()
+        payload = await reader.read(1024)
+        parser.feed(payload)
+        msg = parser.parse()
+        print(f"[SLAVE]: [REPLCONF-1]: Received: {msg}")
+        if msg.upper() == b"OK":
+            # REPLCONF listening-port <PORT>
+            req = ["REPLCONF", "capa", "psync2"]
+            encoder = RespEncoder()
+            writer.write(encoder.encode(req))
+            await writer.drain()
+            payload = await reader.read(1024)
+            parser.feed(payload)
+            msg = parser.parse()
+            print(f"[SLAVE]: [REPLCONF-2]: Received: {msg}")
 
     # 5. Close the connection
     print("[SLAVE]: Closing connection...")
@@ -541,7 +568,7 @@ async def slave_bootstrap(replica_of):
 
 
 async def main() -> None:
-
+    _HOST_ = "localhost"
     parser = ArgumentParser()
     parser.add_argument(
         "-p",
@@ -565,6 +592,10 @@ async def main() -> None:
     meta = {
         "replication": {
             "role": "master" if args.replica_of is None else "slave",
+            "info": {
+                "host": "_HOST_",
+                "port": args.port,
+            },
             "master": {
                 "master_replid": "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb",
                 "master_repl_offset": 0,
@@ -581,16 +612,14 @@ async def main() -> None:
     print(meta)
     server = await asyncio.start_server(
         cc,
-        host="localhost",
+        host=_HOST_,
         port=args.port,
     )
 
     if args.replica_of:
-        print("CLIENT slave_bootstrap")
-        await slave_bootstrap(args.replica_of)
+        await slave_bootstrap(meta)
 
     async with server:
-        print("STARTING SERVER")
         await server.serve_forever()
 
 
