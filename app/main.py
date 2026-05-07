@@ -11,6 +11,7 @@ from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, inc
 
 async def client_connected(
     kv: dict,
+    meta: dict,
     blpop_wait: dict,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
@@ -107,6 +108,7 @@ async def client_connected(
             response = await _message_handler(
                 data,
                 kv,
+                meta,
                 blpop_wait,
                 client_id,
                 now_,
@@ -215,6 +217,7 @@ MAP_CALL_RESPONSE = {
 async def _message_handler(
     payload: bytes,
     kv: dict,
+    meta: dict,
     blpop_wait: dict,
     client_id: str,
     now: float,
@@ -505,7 +508,8 @@ async def _message_handler(
 
     # INFO
     if isinstance(msg, list) and msg[0].upper() == b"INFO":
-        info = "role:master"
+        role = meta.get("replication", {}).get("role", "master")
+        info = f"role:{role}"
         encoder = RespEncoder()
         return encoder.encode(info)
 
@@ -525,12 +529,28 @@ async def main() -> None:
         type=int,
         default=6379,
     )
+    # --replicaof
+    parser.add_argument(
+        "--replicaof",
+        dest="replica_of",
+        help="Describe the replica",
+        metavar="Replication",
+    )
     args = parser.parse_args()
     print(args)
 
     kv = {}
+    meta = {
+        "replication": {
+            "role": "master" if args.replica_of is None else "slave",
+            "master": {},
+            "slave": {
+                "replica_of": args.replica_of,
+            },
+        }
+    }
     blpop_wait = dict()
-    cc = partial(client_connected, kv, blpop_wait)
+    cc = partial(client_connected, kv, meta, blpop_wait)
 
     server = await asyncio.start_server(
         cc,
