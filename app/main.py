@@ -503,6 +503,12 @@ async def _message_handler(
         except Exception as e:
             return encoder.encode(Error(e))
 
+    # INFO
+    if isinstance(msg, list) and msg[0].upper() == b"INFO":
+        info = "role:master"
+        encoder = RespEncoder()
+        return encoder.encode(info)
+
 
 from argparse import ArgumentParser  # noqa
 
