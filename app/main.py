@@ -508,10 +508,14 @@ async def _message_handler(
 
     # INFO
     if isinstance(msg, list) and msg[0].upper() == b"INFO":
+        print(meta)
         role = meta.get("replication", {}).get("role", "master")
         info = f"role:{role}"
+        resp = [info]
+        for k, v in meta.get("replication", {}).get(role, {}).items():
+            resp.append(f"{k}:{v}")
         encoder = RespEncoder()
-        return encoder.encode(info)
+        return encoder.encode("\r\n".join(resp))
 
 
 from argparse import ArgumentParser  # noqa
@@ -543,7 +547,10 @@ async def main() -> None:
     meta = {
         "replication": {
             "role": "master" if args.replica_of is None else "slave",
-            "master": {},
+            "master": {
+                "master_replid": "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb",
+                "master_repl_offset": 0,
+            },
             "slave": {
                 "replica_of": args.replica_of,
             },
