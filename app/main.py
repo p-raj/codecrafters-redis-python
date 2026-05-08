@@ -269,14 +269,13 @@ async def _message_handler(
         or (isinstance(msg, list) and msg[0].upper() == b"EXEC")
         or (isinstance(msg, list) and msg[0].upper() == b"DISCARD")
     ):
-        encoder = RespEncoder()
         if msg[0].upper() == b"DISCARD":
             try:
                 if not await _check_if_in_txn():
                     raise Exception("DISCARD without MULTI")
-                return encoder.encode("OK", hint="simple")
+                return RespEncoder().encode("OK", hint="simple")
             except Exception:
-                return encoder.encode(Error("ERR DISCARD without MULTI"))
+                return RespEncoder().encode(Error("ERR DISCARD without MULTI"))
             finally:
                 await _discard_txn()
 
@@ -320,11 +319,11 @@ async def _message_handler(
                         responses.append((Error(e), None))
                     except ValueError:
                         await _discard_txn()
-                        return encoder.encode([], hint="nil")
-                return encoder.encode(responses, multi_hints=True)
+                        return RespEncoder().encode([], hint="nil")
+                return RespEncoder().encode(responses, multi_hints=True)
             except Exception:
                 await _discard_txn()
-                return encoder.encode(Error("ERR EXEC without MULTI"))
+                return RespEncoder().encode(Error("ERR EXEC without MULTI"))
             finally:
                 await _flush_txn()
 
@@ -337,55 +336,47 @@ async def _message_handler(
             try:
                 msg, resp = multi(msg, kv, client_id, await _load_multi_wait())
                 await _update_multi_wait(msg)
-                return encoder.encode(resp, hint="simple")
+                return RespEncoder().encode(resp, hint="simple")
             except Exception as e:
-                return encoder.encode(Error(e))
+                return RespEncoder().encode(Error(e))
 
     if isinstance(msg, list) and msg[0].upper() == b"WATCH":
-        encoder = RespEncoder()
         if await _check_if_in_txn():
-            return encoder.encode(Error("ERR WATCH inside MULTI is not allowed"))
+            return RespEncoder().encode(Error("ERR WATCH inside MULTI is not allowed"))
         for key in msg[1:]:
             await _update_kv_watched(key)
-        return encoder.encode("OK", hint="simple")
+        return RespEncoder().encode("OK", hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"UNWATCH":
-        encoder = RespEncoder()
         await _discard_kv_watched()
-        return encoder.encode("OK", hint="simple")
+        return RespEncoder().encode("OK", hint="simple")
 
     # inline
     if isinstance(msg, list) and msg[0].upper() == b"PING":
-        encoder = RespEncoder()
-        return encoder.encode("PONG", hint="simple")
+        return RespEncoder().encode("PONG", hint="simple")
 
     # inline
     if isinstance(msg, list) and msg[0].upper() == b"ECHO":
-        encoder = RespEncoder()
         response = bytearray()
         for m in msg[1:]:
-            response.extend(encoder.encode(m.decode()))
+            response.extend(RespEncoder().encode(m.decode()))
         return bytes(response)
 
     if isinstance(msg, list) and msg[0].upper() == b"SET":
         _, has_set = setk(msg, kv, now)
-        encoder = RespEncoder()
-        return encoder.encode(has_set, hint="simple")
+        return RespEncoder().encode(has_set, hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"GET":
         _, val_or_none = getk(msg, kv, now)
-        encoder = RespEncoder()
-        return encoder.encode(val_or_none)
+        return RespEncoder().encode(val_or_none)
 
     if isinstance(msg, list) and msg[0].upper() in (b"RPUSH", b"LPUSH"):
         _, arr = push(msg, kv)
-        encoder = RespEncoder()
-        return encoder.encode(len(arr))
+        return RespEncoder().encode(len(arr))
 
     if isinstance(msg, list) and msg[0].upper() == b"LRANGE":
         _, arr = lrange(msg, kv)
-        encoder = RespEncoder()
-        return encoder.encode(arr)
+        return RespEncoder().encode(arr)
 
     # inline
     if isinstance(msg, list) and msg[0].upper() == b"LLEN":
@@ -395,14 +386,12 @@ async def _message_handler(
 
     if isinstance(msg, list) and msg[0].upper() == b"LPOP":
         _, elem = pop(msg, kv)
-        encoder = RespEncoder()
-        return encoder.encode(elem)
+        return RespEncoder().encode(elem)
 
     if isinstance(msg, list) and msg[0].upper() == b"BLPOP":
         sleep_time = 0.01
         wait_time = 0.0
         timeout = math.inf
-        encoder = RespEncoder()
 
         # Note: --
         def _update_client_list(lname, client_id, timeout):
@@ -422,13 +411,13 @@ async def _message_handler(
                 if cid != client_id:
                     continue
                 if not blpop_wait[lname]:
-                    return encoder.encode([], hint="nil")
+                    return RespEncoder().encode([], hint="nil")
 
                 if elem and wait_time <= blpop_wait[lname][cid]:
                     blpop_wait[lname].pop(cid, None)
-                    return encoder.encode([lname, elem])
+                    return RespEncoder().encode([lname, elem])
                 elif not elem and wait_time > blpop_wait[lname][cid]:
-                    return encoder.encode([], hint="nil")
+                    return RespEncoder().encode([], hint="nil")
 
             await asyncio.sleep(sleep_time)
             wait_time += sleep_time
@@ -440,24 +429,21 @@ async def _message_handler(
         kind = kv.get(key, {"_kind": None}).get("_kind", None)
         if kind is None:
             kind = "none"
-        encoder = RespEncoder()
-        return encoder.encode(kind, hint="simple")
+        return RespEncoder().encode(kind, hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"XADD":
         # XADD stream_key 1526919030474-0 temperature 36 humidity 95
         # "1526919030474-0"
-        encoder = RespEncoder()
         try:
             _, key = xadd(msg, kv, now)
-            return encoder.encode(key)
+            return RespEncoder().encode(key)
         except Exception as e:
             print(e)
-            return encoder.encode(Error(message=str(e)))
+            return RespEncoder().encode(Error(message=str(e)))
 
     if isinstance(msg, list) and msg[0].upper() == b"XRANGE":
-        encoder = RespEncoder()
         _, res = xrange_(msg, kv)
-        return encoder.encode(res)
+        return RespEncoder().encode(res)
 
     if isinstance(msg, list) and msg[0].upper() == b"XREAD":
         sleep_time = 0.001
@@ -484,28 +470,26 @@ async def _message_handler(
             _update_client_list(sname, client_id, timeout)
         if is_blocking:
             msg = [msg[0]] + msg[3:]
-        encoder = RespEncoder()
         while True:
             _, resp = xread(msg, kv, now, is_blocking)
             if not is_blocking:
-                return encoder.encode(resp, hint=("nil" if not resp else ""))
+                return RespEncoder().encode(resp, hint=("nil" if not resp else ""))
 
             if client_id in bl_xread_wait[sname]:
                 if (resp and waited_for <= bl_xread_wait[sname][client_id]) or (
                     not resp and waited_for > bl_xread_wait[sname][client_id]
                 ):
                     bl_xread_wait[sname].pop(client_id, None)
-                    return encoder.encode(resp, hint=("nil" if not resp else ""))
+                    return RespEncoder().encode(resp, hint=("nil" if not resp else ""))
                 waited_for += sleep_time
                 await asyncio.sleep(sleep_time)
 
     if isinstance(msg, list) and msg[0].upper() == b"INCR":
-        encoder = RespEncoder()
         try:
             _, resp = await incr(msg, kv)
-            return encoder.encode(resp)
+            return RespEncoder().encode(resp)
         except Exception as e:
-            return encoder.encode(Error(e))
+            return RespEncoder().encode(Error(e))
 
     # INFO
     if isinstance(msg, list) and msg[0].upper() == b"INFO":
@@ -515,8 +499,7 @@ async def _message_handler(
         resp = [info]
         for k, v in meta.get("replication", {}).get(role, {}).items():
             resp.append(f"{k}:{v}")
-        encoder = RespEncoder()
-        return encoder.encode("\r\n".join(resp))
+        return RespEncoder().encode("\r\n".join(resp))
 
 
 async def slave_bootstrap(meta: dict):
@@ -532,8 +515,7 @@ async def slave_bootstrap(meta: dict):
     reader, writer = await asyncio.open_connection(master, int(port))
     # ping the server
     req = ["PING"]
-    encoder = RespEncoder()
-    writer.write(encoder.encode(req))
+    writer.write(RespEncoder().encode(req))
     await writer.drain()
 
     payload = await reader.read(1024)
@@ -543,8 +525,7 @@ async def slave_bootstrap(meta: dict):
     if msg.upper() == b"PONG":
         # REPLCONF listening-port <PORT>
         req = ["REPLCONF", "listening-port", f"{serving_port}"]
-        encoder = RespEncoder()
-        writer.write(encoder.encode(req))
+        writer.write(RespEncoder().encode(req))
         await writer.drain()
         payload = await reader.read(1024)
         parser.feed(payload)
@@ -553,13 +534,23 @@ async def slave_bootstrap(meta: dict):
         if msg.upper() == b"OK":
             # REPLCONF listening-port <PORT>
             req = ["REPLCONF", "capa", "psync2"]
-            encoder = RespEncoder()
-            writer.write(encoder.encode(req))
+            writer.write(RespEncoder().encode(req))
             await writer.drain()
             payload = await reader.read(1024)
             parser.feed(payload)
             msg = parser.parse()
             print(f"[SLAVE]: [REPLCONF-2]: Received: {msg}")
+            # this is the first time we are syncing
+            # PSYNC <replication_id> <offset>
+            # The replication ID will be ? because the replica doesn't know the master's ID yet.
+            # The offset will be -1 since the replica has no data from the master yet.
+            req = ["PSYNC", "?", "-1"]
+            writer.write(RespEncoder().encode(req))
+            await writer.drain()
+            payload = await reader.read(1024)
+            parser.feed(payload)
+            msg = parser.parse()
+            print(f"[SLAVE]: [PSYNC]: Received: {msg}")
 
     # 5. Close the connection
     print("[SLAVE]: Closing connection...")
