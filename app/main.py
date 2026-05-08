@@ -516,7 +516,7 @@ async def _message_handler(
         offset = str(
             meta.get("replication", {}).get(role, {}).get("master_repl_offset")
         )
-        res = ["PSYNC", replid, offset]
+        res = ["FULLRESYNC", replid, offset]
         return RespEncoder().encode("\r\n".join(res), hint="simple")
 
 
