@@ -493,13 +493,19 @@ async def _message_handler(
 
     # INFO
     if isinstance(msg, list) and msg[0].upper() == b"INFO":
-        print(meta)
         role = meta.get("replication", {}).get("role", "master")
         info = f"role:{role}"
         resp = [info]
         for k, v in meta.get("replication", {}).get(role, {}).items():
             resp.append(f"{k}:{v}")
         return RespEncoder().encode("\r\n".join(resp))
+
+    # REPLCONF # master
+    if isinstance(msg, list) and msg[0].upper() == b"REPLCONF":
+        # slave bootstrap
+        # REPLCONF listening-port <PORT> — expecting +OK\r\n
+        # REPLCONF capa psync2 — expecting +OK\r\n
+        return RespEncoder().encode("OK", hint="simple")
 
 
 async def slave_bootstrap(meta: dict):
