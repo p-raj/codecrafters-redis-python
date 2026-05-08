@@ -517,7 +517,7 @@ async def _message_handler(
             meta.get("replication", {}).get(role, {}).get("master_repl_offset")
         )
         res = ["FULLRESYNC", replid, offset]
-        return RespEncoder().encode("\r\n".join(res), hint="simple")
+        return RespEncoder().encode(" ".join(res), hint="simple")
 
 
 async def slave_bootstrap(meta: dict):
