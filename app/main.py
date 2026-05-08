@@ -503,6 +503,8 @@ async def _message_handler(
 
 
 async def slave_bootstrap(meta: dict):
+    import types
+
     replica_of = meta["replication"]["slave"]["replica_of"]
     _, serving_port = (
         meta["replication"]["info"]["host"],
@@ -511,49 +513,42 @@ async def slave_bootstrap(meta: dict):
     master, port = replica_of.split(" ")
     parser = RespParser()
 
-    print(f"[SLAVE]: sending to master | {master}:{port}")
-    reader, writer = await asyncio.open_connection(master, int(port))
-    # ping the server
-    req = ["PING"]
-    writer.write(RespEncoder().encode(req))
-    await writer.drain()
+    bootstrap_req_resp = [
+        {
+            "req": ["PING"],
+            "res": b"PONG",
+        },
+        {
+            "req": ["REPLCONF", "listening-port", f"{serving_port}"],
+            "res": b"OK",
+        },
+        {
+            "req": ["REPLCONF", "capa", "psync2"],
+            "res": b"OK",
+        },
+        {
+            "req": ["PSYNC", "?", "-1"],
+            "res": lambda x: x.decode().split(" ")[0] == "FULLRESYNC",
+        },
+    ]
 
-    payload = await reader.read(1024)
-    parser.feed(payload)
-    msg = parser.parse()
-    print(f"[SLAVE]: [PING] Received: {msg}")
-    if msg.upper() == b"PONG":
-        # REPLCONF listening-port <PORT>
-        req = ["REPLCONF", "listening-port", f"{serving_port}"]
+    reader, writer = await asyncio.open_connection(master, int(port))
+    for req_res in bootstrap_req_resp:
+        req, res = req_res["req"], req_res["res"]
+        print(f"[SLAVE]: {req[0]} ->")
         writer.write(RespEncoder().encode(req))
         await writer.drain()
         payload = await reader.read(1024)
         parser.feed(payload)
         msg = parser.parse()
-        print(f"[SLAVE]: [REPLCONF-1]: Received: {msg}")
-        if msg.upper() == b"OK":
-            # REPLCONF listening-port <PORT>
-            req = ["REPLCONF", "capa", "psync2"]
-            writer.write(RespEncoder().encode(req))
-            await writer.drain()
-            payload = await reader.read(1024)
-            parser.feed(payload)
-            msg = parser.parse()
-            print(f"[SLAVE]: [REPLCONF-2]: Received: {msg}")
-            # this is the first time we are syncing
-            # PSYNC <replication_id> <offset>
-            # The replication ID will be ? because the replica doesn't know the master's ID yet.
-            # The offset will be -1 since the replica has no data from the master yet.
-            req = ["PSYNC", "?", "-1"]
-            writer.write(RespEncoder().encode(req))
-            await writer.drain()
-            payload = await reader.read(1024)
-            parser.feed(payload)
-            msg = parser.parse()
-            print(f"[SLAVE]: [PSYNC]: Received: {msg}")
+        print(f"[SLAVE]: {msg} <-")
+        if isinstance(res, bytes) and msg != res:
+            raise Exception("request response mismatch")
+        if isinstance(res, types.FunctionType) and not res(msg):
+            raise Exception("request response mismatch")
 
     # 5. Close the connection
-    print("[SLAVE]: Closing connection...")
+    print("[SLAVE]: Closing connection x")
     writer.close()
     await writer.wait_closed()
 
@@ -607,10 +602,9 @@ async def main() -> None:
         port=args.port,
     )
 
-    if args.replica_of:
-        await slave_bootstrap(meta)
-
     async with server:
+        if args.replica_of:
+            await slave_bootstrap(meta)
         await server.serve_forever()
 
 
