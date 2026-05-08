@@ -507,6 +507,16 @@ async def _message_handler(
         # REPLCONF capa psync2 — expecting +OK\r\n
         return RespEncoder().encode("OK", hint="simple")
 
+    # PSYNC # master
+    if isinstance(msg, list) and msg[0].upper() == b"PSYNC":
+        # slave bootstrap
+        # "PSYNC", "?", "-1" - +FULLRESYNC <REPL_ID> 0\r\n
+        role = meta.get("replication", {}).get("role", "master")
+        replid = meta.get("replication", {}).get(role, {}).get("master_replid")
+        offset = meta.get("replication", {}).get(role, {}).get("master_repl_offset")
+        res = ["PSYNC", replid, offset]
+        return RespEncoder().encode("\r\n".join(res), hint="simple")
+
 
 async def slave_bootstrap(meta: dict):
     import types
