@@ -565,14 +565,20 @@ async def _message_handler(
     if isinstance(msg, list) and msg[0].upper() == b"REPLCONF":
         # slave bootstrap
         # REPLCONF listening-port <PORT> — expecting +OK\r\n
-        if msg[1].lower() == b"listening-port":
+        if msg[1].upper() == b"LISTENING-PORT":
             port = msg[2]
             return RespEncoder().encode("OK", hint="simple"), [
                 ("internal", partial(callbacks["slave"][0], port))
             ]
         # REPLCONF capa psync2 — expecting +OK\r\n
-        else:
+        elif msg[1].upper() == b"CAPA":
             return RespEncoder().encode("OK", hint="simple")
+        # master -> slave
+    elif msg[1].upper() == b"GETACK":
+        res = ["REPLCONF", "ACK", "0"]
+        return RespEncoder().encode(" ".join(res), hint="simple")
+    else:
+        raise NotImplementedError
 
     # PSYNC # master
     if isinstance(msg, list) and msg[0].upper() == b"PSYNC":
