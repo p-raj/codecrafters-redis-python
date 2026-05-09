@@ -1,4 +1,4 @@
-def lrange(msg, kv, *args, **kwargs):
+async def lrange(msg, kv, *args, **kwargs):
     key = msg[1]
     start = int(msg[2].decode())
     end = int(msg[3].decode())

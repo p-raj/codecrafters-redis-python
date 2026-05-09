@@ -1,4 +1,4 @@
-def getk(msg: bytes, kv: dict, now: float, *args, **kwargs):
+async def getk(msg: bytes, kv: dict, now: float, *args, **kwargs):
     key = msg[1]
     v = kv.get(key)
     if not v:

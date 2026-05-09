@@ -1,4 +1,4 @@
-def xrange_(msg: bytes, kv: dict, *args, **kwargs) -> list | None:
+async def xrange_(msg: bytes, kv: dict, *args, **kwargs) -> list | None:
     key = msg[1]
     if key not in kv:
         return None

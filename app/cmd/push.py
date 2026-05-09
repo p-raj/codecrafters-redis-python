@@ -1,4 +1,4 @@
-def push(msg: bytes, kv: dict, *args, **kwargs):
+async def push(msg: bytes, kv: dict, *args, **kwargs):
     rev_ = msg[0].upper() == b"LPUSH"
     key = msg[1]
     larr = kv.get(key, [])

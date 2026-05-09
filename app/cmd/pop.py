@@ -1,4 +1,4 @@
-def pop(msg: bytes, kv: dict, *args, **kwargs):
+async def pop(msg: bytes, kv: dict, *args, **kwargs):
     key = msg[1]
     larr = kv.get(key, [])
     elem = None

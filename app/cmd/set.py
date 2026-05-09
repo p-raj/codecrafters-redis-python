@@ -1,7 +1,7 @@
 from app.utils.literal_eval import get_primitive_type
 
 
-def setk(msg: bytes, kv: dict, now: float, *args, **kwargs):
+async def setk(msg: bytes, kv: dict, now: float, *args, **kwargs):
     # SET mykey value EX 10
     key = msg[1]
     v = msg[2]

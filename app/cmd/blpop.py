@@ -2,7 +2,7 @@ from typing import Any
 import math
 
 
-def blpop(msg: bytes, kv: dict, *args, **kwargs) -> tuple(str, Any, int):
+async def blpop(msg: bytes, kv: dict, *args, **kwargs) -> tuple(str, Any, int):
     lname = msg[1]
     larr = kv.get(lname, [])
     timeout = math.inf

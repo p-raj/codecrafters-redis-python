@@ -20,7 +20,7 @@ def _is_zero(a: bytes) -> bool:
     return a == b"0-0"
 
 
-def xread(
+async def xread(
     msg: bytes, kv: dict, now: float, is_blocking: bool = False, *args, **kwargs
 ) -> list | None:
     # msg[0] == XREAD

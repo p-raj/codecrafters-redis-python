@@ -1,3 +1,4 @@
+from pathlib import Path
 from argparse import ArgumentParser
 from copy import deepcopy
 import asyncio
@@ -6,8 +7,22 @@ from functools import partial
 import time
 import math
 import uuid
+import io
 from .resp import RespParser, RespEncoder, Error
 from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, incr, multi
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+async def read_rdb():
+    file_path = BASE_DIR / "rdb.hex"
+    data = await asyncio.to_thread(lambda: open(file_path).read())
+    return data
+
+
+async def hex_to_bin(hex_str):
+    data = bytes.fromhex(hex_str)
+    return data
 
 
 async def client_connected(
@@ -99,6 +114,15 @@ async def client_connected(
             nonlocal kv_watched
             kv_watched = dict()
 
+        async def _send_rdb() -> None:
+            contents = await read_rdb()
+            binary = await hex_to_bin(contents)
+            buffer = io.BytesIO()
+            buffer.seek(0)
+            buffer.write(f"${len(binary)}\r\n".encode())
+            buffer.write(binary)
+            return buffer.getvalue()
+
         while True:
             data = await reader.read(1024)
             if not data:
@@ -135,12 +159,20 @@ async def client_connected(
                         _update_kv_watched,
                         _discard_kv_watched,
                     ],
+                    "rdb": [_send_rdb],
                 },
             )
-            print(f"[RESP][KV]: {kv}")
-            print(f"[RESP]: {response}")
-            writer.write(response)
-            await writer.drain()
+            if isinstance(response, tuple):
+                res, cbs = response[0], response[1]
+                writer.write(res)
+                await writer.drain()
+                for cb in cbs:
+                    res = await cb()
+                    writer.write(res)
+                    await writer.drain()
+            else:
+                writer.write(response)
+                await writer.drain()
     finally:
         multi_wait = None
         client_id = None
@@ -251,6 +283,8 @@ async def _message_handler(
 
     _load_kv_watched, _update_kv_watched, _discard_kv_watched = callbacks["watch"]
 
+    role = meta.get("replication", {}).get("role", "master")
+
     async def _check_if_in_txn():
         return await _load_multi_wait() is not None
 
@@ -334,7 +368,7 @@ async def _message_handler(
             msg[0].upper() == b"MULTI"
         ):
             try:
-                msg, resp = multi(msg, kv, client_id, await _load_multi_wait())
+                msg, resp = await multi(msg, kv, client_id, await _load_multi_wait())
                 await _update_multi_wait(msg)
                 return RespEncoder().encode(resp, hint="simple")
             except Exception as e:
@@ -363,19 +397,19 @@ async def _message_handler(
         return bytes(response)
 
     if isinstance(msg, list) and msg[0].upper() == b"SET":
-        _, has_set = setk(msg, kv, now)
+        _, has_set = await setk(msg, kv, now)
         return RespEncoder().encode(has_set, hint="simple")
 
     if isinstance(msg, list) and msg[0].upper() == b"GET":
-        _, val_or_none = getk(msg, kv, now)
+        _, val_or_none = await getk(msg, kv, now)
         return RespEncoder().encode(val_or_none)
 
     if isinstance(msg, list) and msg[0].upper() in (b"RPUSH", b"LPUSH"):
-        _, arr = push(msg, kv)
+        _, arr = await push(msg, kv)
         return RespEncoder().encode(len(arr))
 
     if isinstance(msg, list) and msg[0].upper() == b"LRANGE":
-        _, arr = lrange(msg, kv)
+        _, arr = await lrange(msg, kv)
         return RespEncoder().encode(arr)
 
     # inline
@@ -385,7 +419,7 @@ async def _message_handler(
         return RespEncoder().encode(len(larr))
 
     if isinstance(msg, list) and msg[0].upper() == b"LPOP":
-        _, elem = pop(msg, kv)
+        _, elem = await pop(msg, kv)
         return RespEncoder().encode(elem)
 
     if isinstance(msg, list) and msg[0].upper() == b"BLPOP":
@@ -394,7 +428,7 @@ async def _message_handler(
         timeout = math.inf
 
         # Note: --
-        def _update_client_list(lname, client_id, timeout):
+        async def _update_client_list(lname, client_id, timeout):
             # update wait client list
             if lname not in blpop_wait:
                 blpop_wait[lname] = {}
@@ -403,10 +437,10 @@ async def _message_handler(
 
         # --
         while True:
-            resp_kv, timeout = blpop(msg, kv)
+            resp_kv, timeout = await blpop(msg, kv)
             lname = list(resp_kv.keys())[0]
             elem = list(resp_kv.values())[0]
-            _update_client_list(lname, client_id, timeout)
+            await _update_client_list(lname, client_id, timeout)
             for cid in blpop_wait[lname].keys():
                 if cid != client_id:
                     continue
@@ -435,21 +469,21 @@ async def _message_handler(
         # XADD stream_key 1526919030474-0 temperature 36 humidity 95
         # "1526919030474-0"
         try:
-            _, key = xadd(msg, kv, now)
+            _, key = await xadd(msg, kv, now)
             return RespEncoder().encode(key)
         except Exception as e:
             print(e)
             return RespEncoder().encode(Error(message=str(e)))
 
     if isinstance(msg, list) and msg[0].upper() == b"XRANGE":
-        _, res = xrange_(msg, kv)
+        _, res = await xrange_(msg, kv)
         return RespEncoder().encode(res)
 
     if isinstance(msg, list) and msg[0].upper() == b"XREAD":
         sleep_time = 0.001
 
         # Note: --
-        def _update_client_list(sname, client_id, timeout):
+        async def _update_client_list(sname, client_id, timeout):
             # update wait client list
             if sname not in bl_xread_wait:
                 bl_xread_wait[sname] = {}
@@ -467,11 +501,11 @@ async def _message_handler(
             if msg[2] != b"0":
                 # there is a timeout
                 timeout = float(msg[2]) / 1000.0
-            _update_client_list(sname, client_id, timeout)
+            await _update_client_list(sname, client_id, timeout)
         if is_blocking:
             msg = [msg[0]] + msg[3:]
         while True:
-            _, resp = xread(msg, kv, now, is_blocking)
+            _, resp = await xread(msg, kv, now, is_blocking)
             if not is_blocking:
                 return RespEncoder().encode(resp, hint=("nil" if not resp else ""))
 
@@ -493,7 +527,6 @@ async def _message_handler(
 
     # INFO
     if isinstance(msg, list) and msg[0].upper() == b"INFO":
-        role = meta.get("replication", {}).get("role", "master")
         info = f"role:{role}"
         resp = [info]
         for k, v in meta.get("replication", {}).get(role, {}).items():
@@ -511,13 +544,12 @@ async def _message_handler(
     if isinstance(msg, list) and msg[0].upper() == b"PSYNC":
         # slave bootstrap
         # "PSYNC", "?", "-1" - +FULLRESYNC <REPL_ID> 0\r\n
-        role = meta.get("replication", {}).get("role", "master")
         replid = meta.get("replication", {}).get(role, {}).get("master_replid")
         offset = str(
             meta.get("replication", {}).get(role, {}).get("master_repl_offset")
         )
         res = ["FULLRESYNC", replid, offset]
-        return RespEncoder().encode(" ".join(res), hint="simple")
+        return RespEncoder().encode(" ".join(res), hint="simple"), callbacks["rdb"]
 
 
 async def slave_bootstrap(meta: dict):

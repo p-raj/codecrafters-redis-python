@@ -148,7 +148,7 @@ def _handle_stream_key(value: list, stream_key: bytes, now: float) -> bytes:
     return stream_key
 
 
-def xadd(msg: bytes, kv: dict, now: float) -> bytes:
+async def xadd(msg: bytes, kv: dict, now: float) -> bytes:
     # XADD stream_key 1526919030474-0 temperature 36 humidity 95
     # "1526919030474-0"
     key = msg[1]
