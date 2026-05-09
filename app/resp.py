@@ -93,7 +93,16 @@ class RespParser:
         size = int(payload.readline().rstrip(self.CR))
         if size == -1:
             return None
-        return payload.read(size + 2).rstrip(self.CR)
+        # Read RDB vs READ string
+        initial_pos = payload.tell()
+        payload.read(size)
+        read_2 = payload.read(2)
+        if read_2 == self.CR:
+            payload.seek(initial_pos)
+            return payload.read(size + 2).rstrip(self.CR)
+        else:
+            payload.seek(initial_pos)
+            return payload.read(size).rstrip(self.CR)
 
 
 class RespEncoder:

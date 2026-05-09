@@ -95,9 +95,11 @@ async def client_connected(
     meta: dict,
     blpop_wait: dict,
     callbacks: list,
+    pending_messages: list,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
+    print("Starting Client Connection")
     multi_wait = None
     kv_watched = {}
     client_snapshot = {}
@@ -198,18 +200,20 @@ async def client_connected(
 
     try:
         while True:
-            # client data
-            data = await reader.read(1024)
-            print(data)
-            if not data:
-                print("Client Disconnected")
-                break
-            now_ = time.time()
-            print(f"[Client Id]: {client_id} | [PAYLOAD]: {data} | [AT]: {now_}")
-            parser = RespParser()
-            parser.feed(data)
+            if not pending_messages:
+                # client data
+                data = await reader.read(1024)
+                print(data)
+                if not data:
+                    print("Client Disconnected")
+                    break
+                parser = RespParser()
+                parser.feed(data)
+                pending_messages = parser.parse_all()
 
-            for msg in parser.parse_all():
+            while pending_messages:
+                now_ = time.time()
+                msg = pending_messages.pop()
                 print(f"[REQ] [PARSED]: {msg}")
                 print(f"[REQ] [..KV..]: {kv}")
 
@@ -253,19 +257,22 @@ async def client_connected(
                     },
                 )
 
-                if response:
-                    if isinstance(response, tuple):
-                        res, cbs = response[0], response[1]
-                        writer.write(res)
-                        await writer.drain()
-                        for kind, cb in cbs:
-                            res = await cb()
-                            if kind == "external":
-                                writer.write(res)
-                                await writer.drain()
-                    else:
-                        writer.write(response)
-                        await writer.drain()
+                if not response:
+                    continue
+
+                print("[RESP]: ", response)
+                if isinstance(response, tuple):
+                    res, cbs = response[0], response[1]
+                    writer.write(res)
+                    await writer.drain()
+                    for kind, cb in cbs:
+                        res = await cb()
+                        if kind == "external":
+                            writer.write(res)
+                            await writer.drain()
+                else:
+                    writer.write(response)
+                    await writer.drain()
 
                 if is_master and (
                     isinstance(msg, list)
@@ -574,11 +581,11 @@ async def _message_handler(
         elif msg[1].upper() == b"CAPA":
             return RespEncoder().encode("OK", hint="simple")
         # master -> slave
-    elif msg[1].upper() == b"GETACK":
-        res = ["REPLCONF", "ACK", "0"]
-        return RespEncoder().encode(" ".join(res), hint="simple")
-    else:
-        raise NotImplementedError
+        elif msg[1].upper() == b"GETACK":
+            res = ["REPLCONF", "ACK", "0"]
+            return RespEncoder().encode(res)
+        else:
+            raise NotImplementedError
 
     # PSYNC # master
     if isinstance(msg, list) and msg[0].upper() == b"PSYNC":
@@ -592,7 +599,12 @@ async def _message_handler(
         ]
 
 
-async def slave_bootstrap(meta: dict):
+async def slave_bootstrap(
+    kv: dict,
+    meta: dict,
+    blpop_wait: dict,
+    callbacks: list,
+):
     import types
 
     replica_of = meta["replication"]["slave"]["replica_of"]
@@ -600,6 +612,9 @@ async def slave_bootstrap(meta: dict):
         meta["replication"]["info"]["host"],
         meta["replication"]["info"]["port"],
     )
+    if not replica_of:
+        return
+
     master, port = replica_of.split(" ")
     parser = RespParser()
 
@@ -616,12 +631,10 @@ async def slave_bootstrap(meta: dict):
             "req": ["REPLCONF", "capa", "psync2"],
             "res": b"OK",
         },
-        {
-            "req": ["PSYNC", "?", "-1"],
-            "res": lambda x: x.decode().split(" ")[0] == "FULLRESYNC",
-        },
+        {"req": ["PSYNC", "?", "-1"], "res": lambda x: b"FULLRESYNC" in x},
     ]
 
+    pending_messages = []
     reader, writer = await asyncio.open_connection(master, int(port))
     for req_res in bootstrap_req_resp:
         req, res = req_res["req"], req_res["res"]
@@ -629,16 +642,33 @@ async def slave_bootstrap(meta: dict):
         writer.write(RespEncoder().encode(req))
         await writer.drain()
         payload = await reader.read(1024)
+        print(f"[SLAVE][PAYLOAD]: {payload}")
         parser.feed(payload)
-        msg = parser.parse()
-        print(f"[SLAVE]: {msg} <-")
-        if isinstance(res, bytes) and msg != res:
-            raise Exception("request response mismatch")
-        if isinstance(res, types.FunctionType) and not res(msg):
-            raise Exception("request response mismatch")
+        for msg in parser.parse_all():
+            if (isinstance(res, bytes) and msg != res) or (
+                isinstance(res, types.FunctionType) and not res(msg)
+            ):
+                if isinstance(msg, bytes):
+                    print(f"[SLAVE][RDB]: {msg}")
+                else:
+                    print(f"[SLAVE][NOP]: {msg}")
+                    pending_messages.append(msg)
+            else:
+                print(f"[SLAVE][RES]: {msg}")
 
-    # here slave should start reading in an infinite loop
-    return reader, writer
+    try:  # here slave should start reading in an infinite loop
+        await client_connected(
+            kv,
+            meta,
+            blpop_wait,
+            callbacks,
+            pending_messages,
+            reader,
+            writer,
+        )
+    finally:
+        writer.close()
+        await writer.wait_closed()
 
 
 async def main() -> None:
@@ -649,7 +679,6 @@ async def main() -> None:
         nonlocal connected_slaves
         port = int(slave_port)
         connected_slaves[port] = (r, w)
-        print("<_broadcast_to_slaves> | ", connected_slaves)
 
     async def _rm_slave(slave_port):
         nonlocal connected_slaves
@@ -662,7 +691,6 @@ async def main() -> None:
 
     async def _broadcast_to_slaves(msg):
         nonlocal connected_slaves
-        print("<_broadcast_to_slaves> | ", connected_slaves)
         for port in connected_slaves:
             try:
                 _, w = connected_slaves[port]
@@ -726,6 +754,7 @@ async def main() -> None:
         meta,
         blpop_wait,
         [_ad_slave, _rm_slave, _broadcast_to_slaves],
+        [],
     )
 
     server = await asyncio.start_server(
@@ -735,28 +764,18 @@ async def main() -> None:
     )
 
     async with server:
-        sreader, swriter = None, None
-        if args.replica_of:
-            sreader, swriter = await slave_bootstrap(meta)
-        tasks = [server.serve_forever()]
-        if args.replica_of:
-            tasks.append(
-                client_connected(
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(server.serve_forever())
+            tg.create_task(
+                slave_bootstrap(
                     kv,
                     meta,
                     blpop_wait,
                     [_ad_slave, _rm_slave, _broadcast_to_slaves],
-                    sreader,
-                    swriter,
                 )
             )
 
-        await asyncio.gather(*tasks)
-        if args.replica_of:
-            swriter.close()
-            await swriter.wait_closed()
-        else:
-            await _close_slaves()
+        await _close_slaves()
 
 
 if __name__ == "__main__":
