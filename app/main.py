@@ -198,7 +198,9 @@ async def client_connected(
 
     try:
         while True:
+            # client data
             data = await reader.read(1024)
+            print(data)
             if not data:
                 print("Client Disconnected")
                 break
@@ -206,70 +208,71 @@ async def client_connected(
             print(f"[Client Id]: {client_id} | [PAYLOAD]: {data} | [AT]: {now_}")
             parser = RespParser()
             parser.feed(data)
-            msg = parser.parse()
-            print(f"[REQ] [PARSED]: {msg}")
-            print(f"[REQ] [..KV..]: {kv}")
 
-            response = await _message_handler(
-                msg,
-                kv,
-                meta,
-                blpop_wait,
-                client_id,
-                now_,
-                {
-                    # TODO: cant change the idenxes here
-                    # think of naming these as enums
-                    "snap": [
-                        _init_snapshot,
-                        _load_snapshot,
-                        _compare_snapshot,
-                        _update_snapshot,
-                        _flush_snapshot,
-                        _discard_snapshot,
-                    ],
-                    "multi": [
-                        _init_multi_wait,
-                        _load_multi_wait,
-                        _iter_multi_wait,
-                        _update_multi_wait,
-                        # X
-                        _discard_multi_wait,
-                    ],
-                    "watch": [
-                        _load_kv_watched,
-                        _update_kv_watched,
-                        _discard_kv_watched,
-                    ],
-                    "slave": [
-                        _add_slave,
-                    ],
-                    "rdb": [
-                        _send_rdb,
-                    ],
-                },
-            )
+            for msg in parser.parse_all():
+                print(f"[REQ] [PARSED]: {msg}")
+                print(f"[REQ] [..KV..]: {kv}")
 
-            if response:
-                if isinstance(response, tuple):
-                    res, cbs = response[0], response[1]
-                    writer.write(res)
-                    await writer.drain()
-                    for kind, cb in cbs:
-                        res = await cb()
-                        if kind == "external":
-                            writer.write(res)
-                            await writer.drain()
-                else:
-                    writer.write(response)
-                    await writer.drain()
+                response = await _message_handler(
+                    msg,
+                    kv,
+                    meta,
+                    blpop_wait,
+                    client_id,
+                    now_,
+                    {
+                        # TODO: cant change the idenxes here
+                        # think of naming these as enums
+                        "snap": [
+                            _init_snapshot,
+                            _load_snapshot,
+                            _compare_snapshot,
+                            _update_snapshot,
+                            _flush_snapshot,
+                            _discard_snapshot,
+                        ],
+                        "multi": [
+                            _init_multi_wait,
+                            _load_multi_wait,
+                            _iter_multi_wait,
+                            _update_multi_wait,
+                            # X
+                            _discard_multi_wait,
+                        ],
+                        "watch": [
+                            _load_kv_watched,
+                            _update_kv_watched,
+                            _discard_kv_watched,
+                        ],
+                        "slave": [
+                            _add_slave,
+                        ],
+                        "rdb": [
+                            _send_rdb,
+                        ],
+                    },
+                )
 
-            if is_master and (
-                isinstance(msg, list)
-                and msg[0].upper() in MAP_CALL_FN
-                and MAP_CALL_FN[msg[0].upper()]["_kind"] == "w"
-            ):
-                await callbacks[2](data)
+                if response:
+                    if isinstance(response, tuple):
+                        res, cbs = response[0], response[1]
+                        writer.write(res)
+                        await writer.drain()
+                        for kind, cb in cbs:
+                            res = await cb()
+                            if kind == "external":
+                                writer.write(res)
+                                await writer.drain()
+                    else:
+                        writer.write(response)
+                        await writer.drain()
+
+                if is_master and (
+                    isinstance(msg, list)
+                    and msg[0].upper() in MAP_CALL_FN
+                    and MAP_CALL_FN[msg[0].upper()]["_kind"] == "w"
+                ):
+                    await callbacks[2](data)
 
     finally:
         multi_wait = None
@@ -628,10 +631,8 @@ async def slave_bootstrap(meta: dict):
         if isinstance(res, types.FunctionType) and not res(msg):
             raise Exception("request response mismatch")
 
-    # 5. Close the connection
-    print("[SLAVE]: Closing connection x")
-    writer.close()
-    await writer.wait_closed()
+    # here slave should start reading in an infinite loop
+    return reader, writer
 
 
 async def main() -> None:
@@ -728,10 +729,28 @@ async def main() -> None:
     )
 
     async with server:
+        sreader, swriter = None, None
         if args.replica_of:
-            await slave_bootstrap(meta)
-        await server.serve_forever()
-        await _close_slaves()
+            sreader, swriter = await slave_bootstrap(meta)
+        tasks = [server.serve_forever()]
+        if args.replica_of:
+            tasks.append(
+                client_connected(
+                    kv,
+                    meta,
+                    blpop_wait,
+                    [_ad_slave, _rm_slave, _broadcast_to_slaves],
+                    sreader,
+                    swriter,
+                )
+            )
+
+        await asyncio.gather(*tasks)
+        if args.replica_of:
+            swriter.close()
+            await swriter.wait_closed()
+        else:
+            await _close_slaves()
 
 
 if __name__ == "__main__":

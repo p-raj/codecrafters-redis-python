@@ -26,8 +26,18 @@ class RespParser:
         handler = self.handler(first_byte)
         return handler(self.bstr)
 
+    def parse_all(self):
+        messages = []
+        while True:
+            try:
+                messages.append(self.parse())
+            except EOFError:
+                break
+        return messages
+
     def handler(self, first_byte: bytes):
         map_ = {
+            b"": self.eof,
             b"+": self.handle_simple_strings,
             b"-": self.handle_simple_errors,
             b":": self.handle_integers,
@@ -44,6 +54,9 @@ class RespParser:
         if first_byte not in map_:
             raise NotImplementedError
         return map_[first_byte]
+
+    def eof(self, payload: io.BytesIO):
+        raise EOFError
 
     def handle_simple_strings(self, payload: io.BytesIO):
         return payload.readline().rstrip(self.CR)
