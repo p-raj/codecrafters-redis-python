@@ -13,174 +13,6 @@ from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, inc
 
 BASE_DIR = Path(__file__).resolve().parent
 
-
-async def read_rdb():
-    file_path = BASE_DIR / "rdb.hex"
-    data = await asyncio.to_thread(lambda: open(file_path).read())
-    return data
-
-
-async def hex_to_bin(hex_str):
-    data = bytes.fromhex(hex_str)
-    return data
-
-
-async def client_connected(
-    kv: dict,
-    meta: dict,
-    blpop_wait: dict,
-    reader: asyncio.StreamReader,
-    writer: asyncio.StreamWriter,
-) -> None:
-    multi_wait = None
-    kv_watched = {}
-    client_snapshot = {}
-    client_id = uuid.uuid4().hex
-
-    try:
-        # snapshot
-        async def _load_snapshot() -> dict:
-            nonlocal client_snapshot
-            return client_snapshot
-
-        async def _init_snapshot() -> dict:
-            nonlocal client_snapshot
-            nonlocal kv
-            client_snapshot = kv.copy()
-            return client_snapshot
-
-        async def _update_snapshot(res_kv) -> dict:
-            nonlocal client_snapshot
-            client_snapshot.update(res_kv)
-            return client_snapshot
-
-        async def _discard_snapshot() -> dict:
-            nonlocal client_snapshot
-            client_snapshot = dict()
-            return client_snapshot
-
-        async def _flush_snapshot():
-            nonlocal client_snapshot
-            nonlocal kv
-            kv.update(client_snapshot)
-
-        async def _compare_snapshot(comp_key: bytes) -> bool:
-            nonlocal client_snapshot
-            nonlocal kv
-            return (
-                (comp_key in kv and comp_key in client_snapshot)
-                and (kv[comp_key] == client_snapshot[comp_key])
-                or (comp_key not in kv or comp_key not in client_snapshot)
-            )
-
-        # multi
-        async def _init_multi_wait() -> list:
-            nonlocal multi_wait
-            multi_wait = list()
-            return multi_wait
-
-        async def _load_multi_wait() -> list | None:
-            nonlocal multi_wait
-            return multi_wait
-
-        async def _iter_multi_wait() -> list | None:
-            nonlocal multi_wait
-            return iter(multi_wait)
-
-        async def _update_multi_wait(msg) -> list:
-            nonlocal multi_wait
-            multi_wait.append(msg)
-            return multi_wait
-
-        async def _discard_multi_wait() -> None:
-            nonlocal multi_wait
-            multi_wait = None
-            return multi_wait
-
-        # watch
-        async def _load_kv_watched() -> dict:
-            nonlocal kv_watched
-            return kv_watched
-
-        async def _update_kv_watched(key, val=None) -> dict:
-            nonlocal kv_watched
-            if val:
-                kv_watched[key] = val
-            else:
-                kv_watched[key] = deepcopy(kv[key]) if key in kv else None
-            return kv_watched
-
-        async def _discard_kv_watched() -> None:
-            nonlocal kv_watched
-            kv_watched = dict()
-
-        async def _send_rdb() -> None:
-            contents = await read_rdb()
-            binary = await hex_to_bin(contents)
-            buffer = io.BytesIO()
-            buffer.seek(0)
-            buffer.write(f"${len(binary)}\r\n".encode())
-            buffer.write(binary)
-            return buffer.getvalue()
-
-        while True:
-            data = await reader.read(1024)
-            if not data:
-                print("Client Disconnected")
-                break
-            now_ = time.time()
-            print(f"[Client Id]: {client_id} | [PAYLOAD]: {data} | [AT]: {now_}")
-            response = await _message_handler(
-                data,
-                kv,
-                meta,
-                blpop_wait,
-                client_id,
-                now_,
-                {
-                    "snap": [
-                        _init_snapshot,
-                        _load_snapshot,
-                        _compare_snapshot,
-                        _update_snapshot,
-                        _flush_snapshot,
-                        _discard_snapshot,
-                    ],
-                    "multi": [
-                        _init_multi_wait,
-                        _load_multi_wait,
-                        _iter_multi_wait,
-                        _update_multi_wait,
-                        # X
-                        _discard_multi_wait,
-                    ],
-                    "watch": [
-                        _load_kv_watched,
-                        _update_kv_watched,
-                        _discard_kv_watched,
-                    ],
-                    "rdb": [_send_rdb],
-                },
-            )
-            if isinstance(response, tuple):
-                res, cbs = response[0], response[1]
-                writer.write(res)
-                await writer.drain()
-                for cb in cbs:
-                    res = await cb()
-                    writer.write(res)
-                    await writer.drain()
-            else:
-                writer.write(response)
-                await writer.drain()
-    finally:
-        multi_wait = None
-        client_id = None
-
-        writer.close()
-        await writer.wait_closed()
-
-
 MAP_CALL_FN = {
     # b"ECHO": () #inline # RO
     b"SET": {
@@ -247,8 +79,207 @@ MAP_CALL_RESPONSE = {
 }
 
 
+async def read_rdb():
+    file_path = BASE_DIR / "rdb.hex"
+    data = await asyncio.to_thread(lambda: open(file_path).read())
+    return data
+
+
+async def hex_to_bin(hex_str):
+    data = bytes.fromhex(hex_str)
+    return data
+
+
+async def client_connected(
+    kv: dict,
+    meta: dict,
+    blpop_wait: dict,
+    callbacks: list,
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    multi_wait = None
+    kv_watched = {}
+    client_snapshot = {}
+    client_id = uuid.uuid4().hex
+
+    # snapshot
+    async def _load_snapshot() -> dict:
+        nonlocal client_snapshot
+        return client_snapshot
+
+    async def _init_snapshot() -> dict:
+        nonlocal client_snapshot
+        nonlocal kv
+        client_snapshot = kv.copy()
+        return client_snapshot
+
+    async def _update_snapshot(res_kv) -> dict:
+        nonlocal client_snapshot
+        client_snapshot.update(res_kv)
+        return client_snapshot
+
+    async def _discard_snapshot() -> dict:
+        nonlocal client_snapshot
+        client_snapshot = dict()
+        return client_snapshot
+
+    async def _flush_snapshot():
+        nonlocal client_snapshot
+        nonlocal kv
+        kv.update(client_snapshot)
+
+    async def _compare_snapshot(comp_key: bytes) -> bool:
+        nonlocal client_snapshot
+        nonlocal kv
+        return (
+            (comp_key in kv and comp_key in client_snapshot)
+            and (kv[comp_key] == client_snapshot[comp_key])
+            or (comp_key not in kv or comp_key not in client_snapshot)
+        )
+
+    # multi
+    async def _init_multi_wait() -> list:
+        nonlocal multi_wait
+        multi_wait = list()
+        return multi_wait
+
+    async def _load_multi_wait() -> list | None:
+        nonlocal multi_wait
+        return multi_wait
+
+    async def _iter_multi_wait() -> list | None:
+        nonlocal multi_wait
+        return iter(multi_wait)
+
+    async def _update_multi_wait(msg) -> list:
+        nonlocal multi_wait
+        multi_wait.append(msg)
+        return multi_wait
+
+    async def _discard_multi_wait() -> None:
+        nonlocal multi_wait
+        multi_wait = None
+        return multi_wait
+
+    # watch
+    async def _load_kv_watched() -> dict:
+        nonlocal kv_watched
+        return kv_watched
+
+    async def _update_kv_watched(key, val=None) -> dict:
+        nonlocal kv_watched
+        if val:
+            kv_watched[key] = val
+        else:
+            kv_watched[key] = deepcopy(kv[key]) if key in kv else None
+        return kv_watched
+
+    async def _discard_kv_watched() -> None:
+        nonlocal kv_watched
+        kv_watched = dict()
+
+    # rdb
+    async def _send_rdb() -> None:
+        # FIX this when working with RDB
+        contents = await read_rdb()
+        binary = await hex_to_bin(contents)
+        buffer = io.BytesIO()
+        buffer.seek(0)
+        buffer.write(f"${len(binary)}\r\n".encode())
+        buffer.write(binary)
+        return buffer.getvalue()
+
+    role = meta.get("replication", {}).get("role", "master")
+    is_master = role == "master"
+
+    async def _add_slave(port):
+        await callbacks[0](port, reader, writer)
+
+    try:
+        while True:
+            data = await reader.read(1024)
+            if not data:
+                print("Client Disconnected")
+                break
+            now_ = time.time()
+            print(f"[Client Id]: {client_id} | [PAYLOAD]: {data} | [AT]: {now_}")
+            parser = RespParser()
+            parser.feed(data)
+            msg = parser.parse()
+            print(f"[REQ] [PARSED]: {msg}")
+            print(f"[REQ] [..KV..]: {kv}")
+
+            response = await _message_handler(
+                msg,
+                kv,
+                meta,
+                blpop_wait,
+                client_id,
+                now_,
+                {
+                    # TODO: cant change the idenxes here
+                    # think of naming these as enums
+                    "snap": [
+                        _init_snapshot,
+                        _load_snapshot,
+                        _compare_snapshot,
+                        _update_snapshot,
+                        _flush_snapshot,
+                        _discard_snapshot,
+                    ],
+                    "multi": [
+                        _init_multi_wait,
+                        _load_multi_wait,
+                        _iter_multi_wait,
+                        _update_multi_wait,
+                        # X
+                        _discard_multi_wait,
+                    ],
+                    "watch": [
+                        _load_kv_watched,
+                        _update_kv_watched,
+                        _discard_kv_watched,
+                    ],
+                    "slave": [
+                        _add_slave,
+                    ],
+                    "rdb": [
+                        _send_rdb,
+                    ],
+                },
+            )
+
+            if response:
+                if isinstance(response, tuple):
+                    res, cbs = response[0], response[1]
+                    writer.write(res)
+                    await writer.drain()
+                    for kind, cb in cbs:
+                        res = await cb()
+                        if kind == "external":
+                            writer.write(res)
+                            await writer.drain()
+                else:
+                    writer.write(response)
+                    await writer.drain()
+
+            if is_master and (
+                isinstance(msg, list)
+                and msg[0].upper() in MAP_CALL_FN
+                and MAP_CALL_FN[msg[0].upper()]["_kind"] == "w"
+            ):
+                await callbacks[2](data)
+
+    finally:
+        multi_wait = None
+        client_id = None
+        writer.close()
+        await writer.wait_closed()
+
+
 async def _message_handler(
-    payload: bytes,
+    msg,
     kv: dict,
     meta: dict,
     blpop_wait: dict,
@@ -256,12 +287,6 @@ async def _message_handler(
     now: float,
     callbacks: list,
 ):
-    parser = RespParser()
-    parser.feed(payload)
-    msg = parser.parse()
-    print(f"[REQ] [PARSED]: {msg}")
-    print(f"[REQ] [KV]: {kv}")
-
     bl_xread_wait = dict()
 
     (
@@ -537,19 +562,25 @@ async def _message_handler(
     if isinstance(msg, list) and msg[0].upper() == b"REPLCONF":
         # slave bootstrap
         # REPLCONF listening-port <PORT> — expecting +OK\r\n
+        if msg[1].lower() == b"listening-port":
+            port = msg[2]
+            return RespEncoder().encode("OK", hint="simple"), [
+                ("internal", partial(callbacks["slave"][0], port))
+            ]
         # REPLCONF capa psync2 — expecting +OK\r\n
-        return RespEncoder().encode("OK", hint="simple")
+        else:
+            return RespEncoder().encode("OK", hint="simple")
 
     # PSYNC # master
     if isinstance(msg, list) and msg[0].upper() == b"PSYNC":
         # slave bootstrap
         # "PSYNC", "?", "-1" - +FULLRESYNC <REPL_ID> 0\r\n
-        replid = meta.get("replication", {}).get(role, {}).get("master_replid")
-        offset = str(
-            meta.get("replication", {}).get(role, {}).get("master_repl_offset")
-        )
+        replid = meta["replication"][role]["master_replid"]
+        offset = str(meta["replication"][role]["master_repl_offset"])
         res = ["FULLRESYNC", replid, offset]
-        return RespEncoder().encode(" ".join(res), hint="simple"), callbacks["rdb"]
+        return RespEncoder().encode(" ".join(res), hint="simple"), [
+            ("external", callbacks["rdb"][0])
+        ]
 
 
 async def slave_bootstrap(meta: dict):
@@ -604,6 +635,45 @@ async def slave_bootstrap(meta: dict):
 
 
 async def main() -> None:
+    connected_slaves = {}
+
+    # slaves
+    async def _ad_slave(slave_port, r, w):
+        nonlocal connected_slaves
+        port = int(slave_port)
+        connected_slaves[port] = (r, w)
+        print("<_broadcast_to_slaves> | ", connected_slaves)
+
+    async def _rm_slave(slave_port):
+        nonlocal connected_slaves
+        try:
+            r, w = connected_slaves.pop(slave_port, None)
+            w.close()
+            await w.wait_closed()
+        except:  # noqa
+            pass
+
+    async def _broadcast_to_slaves(msg):
+        nonlocal connected_slaves
+        print("<_broadcast_to_slaves> | ", connected_slaves)
+        for port in connected_slaves:
+            try:
+                _, w = connected_slaves[port]
+                w.write(msg)
+                await w.drain()
+            except Exception as e:
+                print(e)
+
+    async def _close_slaves():
+        nonlocal connected_slaves
+        for _, w in connected_slaves.items():
+            try:
+                w.close()
+                await w.wait_closed()
+            except Exception as e:
+                print(e)
+        connected_slaves = {}
+
     _HOST_ = "localhost"
     parser = ArgumentParser()
     parser.add_argument(
@@ -623,13 +693,13 @@ async def main() -> None:
         metavar="Replication",
     )
     args = parser.parse_args()
-
     kv = {}
     meta = {
         "replication": {
+            "id": uuid.uuid4().hex,
             "role": "master" if args.replica_of is None else "slave",
             "info": {
-                "host": "_HOST_",
+                "host": _HOST_,
                 "port": args.port,
             },
             "master": {
@@ -643,9 +713,14 @@ async def main() -> None:
     }
 
     blpop_wait = dict()
-    cc = partial(client_connected, kv, meta, blpop_wait)
+    cc = partial(
+        client_connected,
+        kv,
+        meta,
+        blpop_wait,
+        [_ad_slave, _rm_slave, _broadcast_to_slaves],
+    )
 
-    print(meta)
     server = await asyncio.start_server(
         cc,
         host=_HOST_,
@@ -656,6 +731,7 @@ async def main() -> None:
         if args.replica_of:
             await slave_bootstrap(meta)
         await server.serve_forever()
+        await _close_slaves()
 
 
 if __name__ == "__main__":
