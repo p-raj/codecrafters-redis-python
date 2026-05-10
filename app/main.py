@@ -78,6 +78,10 @@ MAP_CALL_RESPONSE = {
     b"INCR": {"hint": None},
 }
 
+SLAVE_RESPONDS_TO = [b"REPLCONF", b"GET", b"INFO"]
+
+REPL_CONF_STAR_SIZE = 37
+
 
 async def read_rdb():
     file_path = BASE_DIR / "rdb.hex"
@@ -104,6 +108,7 @@ async def client_connected(
     kv_watched = {}
     client_snapshot = {}
     client_id = uuid.uuid4().hex
+    bytes_processed = 0
 
     # snapshot
     async def _load_snapshot() -> dict:
@@ -198,6 +203,11 @@ async def client_connected(
     async def _add_slave(port):
         await callbacks[0](port, reader, writer)
 
+    async def _update_bytes_processed(val):
+        nonlocal bytes_processed
+        print("<<_update_bytes_processed>> | ", val)
+        bytes_processed = val
+
     try:
         while True:
             if not pending_messages:
@@ -209,8 +219,10 @@ async def client_connected(
                     break
                 parser = RespParser()
                 parser.feed(data)
+                print("<<parser.bsize>> ", bytes_processed, " ++ ", parser.bsize)
+                bytes_processed += parser.bsize
                 pending_messages = parser.parse_all()
-
+            print("<<bytes_processed>> | ", bytes_processed)
             while pending_messages:
                 now_ = time.time()
                 msg = pending_messages.pop()
@@ -254,13 +266,25 @@ async def client_connected(
                         "rdb": [
                             _send_rdb,
                         ],
+                        "bytes": [
+                            _update_bytes_processed,
+                        ],
                     },
+                    bytes_processed,
                 )
 
                 if not response:
                     continue
 
                 print("[RESP]: ", response)
+                if not is_master:
+                    if (
+                        isinstance(msg, list)
+                        and msg[0].upper() not in SLAVE_RESPONDS_TO
+                    ):
+                        # process silently
+                        continue
+
                 if isinstance(response, tuple):
                     res, cbs = response[0], response[1]
                     writer.write(res)
@@ -296,6 +320,7 @@ async def _message_handler(
     client_id: str,
     now: float,
     callbacks: list,
+    bytes_processed: int,
 ):
     bl_xread_wait = dict()
 
@@ -582,7 +607,13 @@ async def _message_handler(
             return RespEncoder().encode("OK", hint="simple")
         # master -> slave
         elif msg[1].upper() == b"GETACK":
-            res = ["REPLCONF", "ACK", "0"]
+            # proc = (
+            #     bytes_processed - REPL_CONF_STAR_SIZE
+            #     if bytes_processed >= REPL_CONF_STAR_SIZE
+            #     else 0
+            # )
+            await callbacks["bytes"][0](bytes_processed)
+            res = ["REPLCONF", "ACK", f"{bytes_processed}"]
             return RespEncoder().encode(res)
         else:
             raise NotImplementedError
@@ -642,7 +673,6 @@ async def slave_bootstrap(
         writer.write(RespEncoder().encode(req))
         await writer.drain()
         payload = await reader.read(1024)
-        print(f"[SLAVE][PAYLOAD]: {payload}")
         parser.feed(payload)
         for msg in parser.parse_all():
             if (isinstance(res, bytes) and msg != res) or (

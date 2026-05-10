@@ -11,6 +11,7 @@ class RespParser:
 
     def __init__(self):
         self.bstr: Optional[Union[io.BytesIO | str | bytes]] = None
+        self.bsize = 0
 
     def feed(self, bstr: Union[io.BytesIO | str | bytes]):
         if isinstance(bstr, str):
@@ -19,6 +20,8 @@ class RespParser:
             bstr = io.BytesIO(bstr)
         if not isinstance(bstr, io.BytesIO):
             raise NotImplementedError
+
+        self.bsize = bstr.getbuffer().nbytes
         self.bstr = bstr
 
     def parse(self) -> Any:
