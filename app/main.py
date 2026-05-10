@@ -207,7 +207,7 @@ async def client_connected(
         await callbacks[0](port, reader, writer)
 
     async def _get_slaves():
-        await callbacks[3]()
+        return await callbacks[3]()
 
     async def _update_bytes_processed(val):
         nonlocal bytes_processed
@@ -638,7 +638,7 @@ async def _message_handler(
     # WAIT # master
     if isinstance(msg, list) and msg[0].upper() == b"WAIT":
         # WAIT <numreplicas> <timeout>
-        num_slaves = len(list(await callbacks["slave"][1]().keys()))
+        num_slaves = len((await callbacks["slave"][1]()).keys())
         return RespEncoder().encode(num_slaves)
 
 
