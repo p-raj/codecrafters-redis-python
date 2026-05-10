@@ -612,7 +612,7 @@ async def _message_handler(
                 if bytes_processed <= REPL_CONF_STAR_SIZE
                 else bytes_processed - REPL_CONF_STAR_SIZE
             )
-            await callbacks["bytes"][0](REPL_CONF_STAR_SIZE)
+            await callbacks["bytes"][0](proc)
             res = ["REPLCONF", "ACK", f"{proc}"]
             return RespEncoder().encode(res)
         else:
