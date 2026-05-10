@@ -205,7 +205,6 @@ async def client_connected(
 
     async def _update_bytes_processed(val):
         nonlocal bytes_processed
-        print("<<_update_bytes_processed>> | ", val)
         bytes_processed = val
 
     try:
@@ -219,10 +218,9 @@ async def client_connected(
                     break
                 parser = RespParser()
                 parser.feed(data)
-                print("<<parser.bsize>> ", bytes_processed, " ++ ", parser.bsize)
                 bytes_processed += parser.bsize
                 pending_messages = parser.parse_all()
-            print("<<bytes_processed>> | ", bytes_processed)
+
             while pending_messages:
                 now_ = time.time()
                 msg = pending_messages.pop()
@@ -276,7 +274,8 @@ async def client_connected(
                 if not response:
                     continue
 
-                print("[RESP]: ", response)
+                print("[Master?] ", is_master)
+                print("[RESP]: ", response, " ? ", isinstance(response, tuple))
                 if not is_master:
                     if (
                         isinstance(msg, list)
