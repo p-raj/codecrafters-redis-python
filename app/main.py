@@ -607,13 +607,9 @@ async def _message_handler(
             return RespEncoder().encode("OK", hint="simple")
         # master -> slave
         elif msg[1].upper() == b"GETACK":
-            # proc = (
-            #     bytes_processed - REPL_CONF_STAR_SIZE
-            #     if bytes_processed >= REPL_CONF_STAR_SIZE
-            #     else 0
-            # )
-            await callbacks["bytes"][0](bytes_processed)
-            res = ["REPLCONF", "ACK", f"{bytes_processed}"]
+            proc = 0 if bytes_processed == REPL_CONF_STAR_SIZE else bytes_processed
+            await callbacks["bytes"][0](REPL_CONF_STAR_SIZE)
+            res = ["REPLCONF", "ACK", f"{proc}"]
             return RespEncoder().encode(res)
         else:
             raise NotImplementedError
