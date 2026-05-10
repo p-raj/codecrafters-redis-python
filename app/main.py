@@ -634,7 +634,8 @@ async def _message_handler(
     # WAIT # master
     if isinstance(msg, list) and msg[0].upper() == b"WAIT":
         # WAIT <numreplicas> <timeout>
-        return RespEncoder().encode(0)
+        num_slaves = await callbacks["slave"][3]
+        return RespEncoder().encode(num_slaves)
 
 
 async def slave_bootstrap(
@@ -747,6 +748,10 @@ async def main() -> None:
                 print(e)
         connected_slaves = {}
 
+    async def _get_slaves():
+        nonlocal connected_slaves
+        return connected_slaves
+
     _HOST_ = "localhost"
     parser = ArgumentParser()
     parser.add_argument(
@@ -791,7 +796,12 @@ async def main() -> None:
         kv,
         meta,
         blpop_wait,
-        [_ad_slave, _rm_slave, _broadcast_to_slaves],
+        [
+            _ad_slave,
+            _rm_slave,
+            _broadcast_to_slaves,
+            _get_slaves,
+        ],
         [],
         "client",
     )
