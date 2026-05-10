@@ -638,7 +638,7 @@ async def _message_handler(
     # WAIT # master
     if isinstance(msg, list) and msg[0].upper() == b"WAIT":
         # WAIT <numreplicas> <timeout>
-        num_slaves = await callbacks["slave"][1]()
+        num_slaves = len(list(await callbacks["slave"][1]().keys()))
         return RespEncoder().encode(num_slaves)
 
 
