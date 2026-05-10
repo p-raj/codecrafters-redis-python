@@ -644,7 +644,7 @@ async def slave_bootstrap(
     callbacks: list,
 ):
 
-    if meta["role"] != "slave":
+    if meta["replication"]["role"] != "slave":
         return
 
     replica_of = meta["replication"]["slave"]["replica_of"]
