@@ -8,6 +8,8 @@ import time
 import math
 import uuid
 import io
+import types
+from typing import Literal
 from .resp import RespParser, RespEncoder, Error
 from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, incr, multi
 
@@ -100,6 +102,7 @@ async def client_connected(
     blpop_wait: dict,
     callbacks: list,
     pending_messages: list,
+    connection_type: Literal["client", "replication"],
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
@@ -274,9 +277,9 @@ async def client_connected(
                 if not response:
                     continue
 
-                print("[Master?] ", is_master)
-                print("[RESP]: ", response, " ? ", isinstance(response, tuple))
-                if not is_master:
+                # print("[Master?] ", is_master)
+                # print("[RESP]: ", response, " ? ", isinstance(response, tuple))
+                if connection_type == "replication":
                     if (
                         isinstance(msg, list)
                         and msg[0].upper() not in SLAVE_RESPONDS_TO
@@ -628,6 +631,11 @@ async def _message_handler(
             ("external", callbacks["rdb"][0])
         ]
 
+    # WAIT # master
+    if isinstance(msg, list) and msg[0].upper() == b"WAIT":
+        # WAIT <numreplicas> <timeout>
+        return RespEncoder().encode(0)
+
 
 async def slave_bootstrap(
     kv: dict,
@@ -635,15 +643,15 @@ async def slave_bootstrap(
     blpop_wait: dict,
     callbacks: list,
 ):
-    import types
+
+    if meta["role"] != "slave":
+        return
 
     replica_of = meta["replication"]["slave"]["replica_of"]
     _, serving_port = (
         meta["replication"]["info"]["host"],
         meta["replication"]["info"]["port"],
     )
-    if not replica_of:
-        return
 
     master, port = replica_of.split(" ")
     parser = RespParser()
@@ -692,6 +700,7 @@ async def slave_bootstrap(
             blpop_wait,
             callbacks,
             pending_messages,
+            "replication",
             reader,
             writer,
         )
@@ -784,6 +793,7 @@ async def main() -> None:
         blpop_wait,
         [_ad_slave, _rm_slave, _broadcast_to_slaves],
         [],
+        "client",
     )
 
     server = await asyncio.start_server(
