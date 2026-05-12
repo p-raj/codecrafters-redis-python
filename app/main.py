@@ -1,7 +1,8 @@
-import traceback
 from pathlib import Path
 from argparse import ArgumentParser
 from copy import deepcopy
+from dataclasses import dataclass
+from enum import Enum
 import asyncio
 import inspect
 from functools import partial
@@ -10,84 +11,396 @@ import math
 import uuid
 import io
 import types
-from typing import Literal
+from typing import Callable
+from loguru import logger
 from .resp import RespParser, RespEncoder, Error
 from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, incr, multi
 
 BASE_DIR = Path(__file__).resolve().parent
 
-MAP_CALL_FN = {
-    # b"ECHO": () #inline # RO
-    b"SET": {
-        "_kind": "w",
-        "fn": setk,
-        "get_key": lambda x: x[1],
-    },
-    b"GET": {
-        "_kind": "r",
-        "fn": getk,
-        "get_key": lambda x: x[1],
-    },
-    b"RPUSH": {
-        "_kind": "w",
-        "fn": push,
-        "get_key": lambda x: x[1],
-    },
-    b"LPUSH": {
-        "_kind": "w",
-        "fn": push,
-        "get_key": lambda x: x[1],
-    },
-    b"LRANGE": {
-        "_kind": "r",
-        "fn": lrange,
-        "get_key": lambda x: x[1],
-    },  # RO
-    # b"LLEN": (), #inline # RO
-    b"LPOP": {
-        "_kind": "w",
-        "fn": pop,
-        "get_key": lambda x: x[1],
-    },
-    # b"TYPE": (), #inline # RO
-    b"XADD": {
-        "_kind": "w",
-        "fn": xadd,
-        "get_key": lambda x: x[1],
-    },
-    # b"XRANGE": xrange_, # RO
+
+class Role(Enum):
+    MASTER = "master"
+    SLAVE = "slave"
+
+
+class ConnectionType(Enum):
+    CLIENT = "client"
+    REPLICATION = "replication"
+
+
+class Command(bytes, Enum):
+    BLPOP = b"BLPOP"
+    DISCARD = b"DISCARD"
+    ECHO = b"ECHO"
+    EXEC = b"EXEC"
+    GET = b"GET"
+    INCR = b"INCR"
+    INFO = b"INFO"
+    LLEN = b"LLEN"
+    LPOP = b"LPOP"
+    LPUSH = b"LPUSH"
+    LRANGE = b"LRANGE"
+    MULTI = b"MULTI"
+    PING = b"PING"
+    PSYNC = b"PSYNC"
+    REPLCONF = b"REPLCONF"
+    RPUSH = b"RPUSH"
+    SET = b"SET"
+    TYPE = b"TYPE"
+    UNWATCH = b"UNWATCH"
+    WAIT = b"WAIT"
+    WATCH = b"WATCH"
+    XADD = b"XADD"
+    XRANGE = b"XRANGE"
+    XREAD = b"XREAD"
+    CONFIG = b"CONFIG"
+
+
+class CommandKind(Enum):
+    READ = "r"
+    WRITE = "w"
+    INTERNAL = "i"
+
+
+def parse_command(value: bytes) -> Command | None:
+    try:
+        return Command(value.upper())
+    except ValueError:
+        return None
+
+
+def _identity(value):
+    return value
+
+
+@dataclass(frozen=True)
+class CommandSpec:
+    kind: CommandKind
+    fn: Callable
+    get_key: Callable
+    hint: str | None = None
+    response_value: Callable = _identity
+    catch_errors: bool = False
+
+
+@dataclass(frozen=True)
+class SnapshotCallbacks:
+    init: Callable
+    load: Callable
+    compare: Callable
+    update: Callable
+    flush: Callable
+    discard: Callable
+
+
+@dataclass(frozen=True)
+class TransactionCallbacks:
+    init: Callable
+    load: Callable
+    iter: Callable
+    update: Callable
+    discard: Callable
+
+
+@dataclass(frozen=True)
+class WatchCallbacks:
+    load: Callable
+    update: Callable
+    discard: Callable
+
+
+@dataclass(frozen=True)
+class SlaveCallbacks:
+    add: Callable
+    list: Callable
+    broadcast: Callable
+    update_bytes: Callable
+
+
+@dataclass(frozen=True)
+class RdbCallbacks:
+    send: Callable
+
+
+@dataclass(frozen=True)
+class BytesCallbacks:
+    update_connection: Callable
+
+
+@dataclass(frozen=True)
+class HandlerCallbacks:
+    snap: SnapshotCallbacks
+    multi: TransactionCallbacks
+    watch: WatchCallbacks
+    slave: SlaveCallbacks
+    rdb: RdbCallbacks
+    bytes: BytesCallbacks
+
+
+@dataclass
+class ReplicationInfo:
+    host: str
+    port: int
+
+
+@dataclass
+class MasterReplication:
+    master_replid: str
+    master_repl_offset: int = 0
+
+
+@dataclass
+class SlaveReplication:
+    replica_of: str | None = None
+
+
+@dataclass
+class ReplicationMeta:
+    id: str
+    role: Role
+    info: ReplicationInfo
+    master: MasterReplication
+    slave: SlaveReplication
+
+    def current_role_items(self):
+        if self.role is Role.MASTER:
+            return {
+                "master_replid": self.master.master_replid,
+                "master_repl_offset": self.master.master_repl_offset,
+            }.items()
+        return {"replica_of": self.slave.replica_of}.items()
+
+
+@dataclass
+class ConfigMeta:
+    db_directory: str
+    db_filename: str
+
+
+@dataclass
+class ServerMeta:
+    config: ConfigMeta
+    replication: ReplicationMeta
+
+
+@dataclass
+class HandlerContext:
+    kv: dict
+    meta: ServerMeta
+    blpop_wait: dict
+    client_id: str
+    now: float
+    callbacks: HandlerCallbacks
+    bytes_processed: int
+    bl_xread_wait: dict
+
+    @property
+    def role(self):
+        return self.meta.replication.role
+
+    @property
+    def is_master(self):
+        return self.role is Role.MASTER
+
+    @property
+    def is_slave(self):
+        return self.role is Role.SLAVE
+
+
+class ClientSession:
+    def __init__(
+        self,
+        kv: dict,
+        meta: ServerMeta,
+        slave_callbacks: SlaveCallbacks,
+        connection_type: ConnectionType,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ):
+        self.kv = kv
+        self.meta = meta
+        self.slave_callbacks = slave_callbacks
+        self.connection_type = connection_type
+        self.reader = reader
+        self.writer = writer
+        self.multi_wait = None
+        self.kv_watched = {}
+        self.snapshot = {}
+        self.client_id = uuid.uuid4().hex
+        self.bytes_processed = 0
+
+    async def load_snapshot(self) -> dict:
+        return self.snapshot
+
+    async def init_snapshot(self) -> dict:
+        self.snapshot = self.kv.copy()
+        return self.snapshot
+
+    async def update_snapshot(self, res_kv) -> dict:
+        self.snapshot.update(res_kv)
+        return self.snapshot
+
+    async def discard_snapshot(self) -> dict:
+        self.snapshot = dict()
+        return self.snapshot
+
+    async def flush_snapshot(self):
+        self.kv.update(self.snapshot)
+
+    async def compare_snapshot(self, comp_key: bytes) -> bool:
+        return (
+            (comp_key in self.kv and comp_key in self.snapshot)
+            and (self.kv[comp_key] == self.snapshot[comp_key])
+            or (comp_key not in self.kv or comp_key not in self.snapshot)
+        )
+
+    async def init_multi_wait(self) -> list:
+        self.multi_wait = list()
+        return self.multi_wait
+
+    async def load_multi_wait(self) -> list | None:
+        return self.multi_wait
+
+    async def iter_multi_wait(self) -> list | None:
+        return iter(self.multi_wait)
+
+    async def update_multi_wait(self, msg) -> list:
+        self.multi_wait.append(msg)
+        return self.multi_wait
+
+    async def discard_multi_wait(self) -> None:
+        self.multi_wait = None
+        return self.multi_wait
+
+    async def load_kv_watched(self) -> dict:
+        return self.kv_watched
+
+    async def update_kv_watched(self, key, val=None) -> dict:
+        if val:
+            self.kv_watched[key] = val
+        else:
+            self.kv_watched[key] = deepcopy(self.kv[key]) if key in self.kv else None
+        return self.kv_watched
+
+    async def discard_kv_watched(self) -> None:
+        self.kv_watched = dict()
+
+    async def send_rdb(self) -> None:
+        contents = await read_rdb()
+        binary = await hex_to_bin(contents)
+        buffer = io.BytesIO()
+        buffer.seek(0)
+        buffer.write(f"${len(binary)}\r\n".encode())
+        buffer.write(binary)
+        return buffer.getvalue()
+
+    async def add_slave(self):
+        await self.slave_callbacks.add(self.client_id, self.reader, self.writer)
+
+    async def list_slaves(self):
+        return await self.slave_callbacks.list()
+
+    async def broadcast_to_slaves(self, msg, bytes_processed=0):
+        await self.slave_callbacks.broadcast(msg, bytes_processed)
+
+    async def update_slave_bytes_proc(self, bytes_processed):
+        await self.slave_callbacks.update_bytes(self.client_id, bytes_processed)
+
+    async def update_connection_bytes_processed(self, val):
+        self.bytes_processed = val
+
+    def handler_callbacks(self) -> HandlerCallbacks:
+        return HandlerCallbacks(
+            snap=SnapshotCallbacks(
+                init=self.init_snapshot,
+                load=self.load_snapshot,
+                compare=self.compare_snapshot,
+                update=self.update_snapshot,
+                flush=self.flush_snapshot,
+                discard=self.discard_snapshot,
+            ),
+            multi=TransactionCallbacks(
+                init=self.init_multi_wait,
+                load=self.load_multi_wait,
+                iter=self.iter_multi_wait,
+                update=self.update_multi_wait,
+                discard=self.discard_multi_wait,
+            ),
+            watch=WatchCallbacks(
+                load=self.load_kv_watched,
+                update=self.update_kv_watched,
+                discard=self.discard_kv_watched,
+            ),
+            slave=SlaveCallbacks(
+                add=self.add_slave,
+                list=self.list_slaves,
+                broadcast=self.broadcast_to_slaves,
+                update_bytes=self.update_slave_bytes_proc,
+            ),
+            rdb=RdbCallbacks(send=self.send_rdb),
+            bytes=BytesCallbacks(
+                update_connection=self.update_connection_bytes_processed
+            ),
+        )
+
+
+COMMANDS = {
+    # Command.ECHO: () #inline # RO
+    Command.SET: CommandSpec(CommandKind.WRITE, setk, lambda x: x[1], hint="simple"),
+    Command.GET: CommandSpec(CommandKind.READ, getk, lambda x: x[1]),
+    Command.RPUSH: CommandSpec(
+        CommandKind.WRITE, push, lambda x: x[1], response_value=len
+    ),
+    Command.LPUSH: CommandSpec(
+        CommandKind.WRITE, push, lambda x: x[1], response_value=len
+    ),
+    Command.LRANGE: CommandSpec(CommandKind.READ, lrange, lambda x: x[1]),  # RO
+    # Command.LLEN: (), #inline # RO
+    Command.LPOP: CommandSpec(CommandKind.WRITE, pop, lambda x: x[1]),
+    # Command.TYPE: (), #inline # RO
+    Command.XADD: CommandSpec(CommandKind.WRITE, xadd, lambda x: x[1]),
+    # Command.XRANGE: xrange_, # RO
     # note there could be multiple keys in XREAD
-    # b"XREAD": () # blocking # RO
-    b"INCR": {
-        "_kind": "w",
-        "fn": incr,
-        "get_key": lambda x: x[1],
-    },
-    b"REPLCONF": {
-        "_kind": "i",
-        "fn": lambda: ().throw(NotImplementedError),
-        "get_key": lambda x: x[1],
-    },
+    # Command.XREAD: () # blocking # RO
+    Command.INCR: CommandSpec(
+        CommandKind.WRITE, incr, lambda x: x[1], catch_errors=True
+    ),
+    Command.REPLCONF: CommandSpec(
+        CommandKind.INTERNAL, lambda: ().throw(NotImplementedError), lambda x: x[1]
+    ),
+    Command.CONFIG: CommandSpec(
+        CommandKind.READ, lambda: ().throw(NotImplementedError), lambda x: x[1]
+    ),
+}
+
+MAP_CALL_FN = {
+    command: {
+        "_kind": spec.kind,
+        "fn": spec.fn,
+        "get_key": spec.get_key,
+    }
+    for command, spec in COMMANDS.items()
 }
 
 MAP_CALL_RESPONSE = {
-    # b"ECHO": () #inline # RO
-    b"SET": {"hint": "simple"},
-    b"GET": {"hint": None},
-    b"RPUSH": {"hint": None},
-    b"LPUSH": {"hint": None},
-    b"LRANGE": {"hint": None},
-    # b"LLEN": {"hint": None},
-    b"LPOP": {"hint": None},
-    # b"TYPE": {"hint": None},
-    b"XADD": {"hint": None},
-    # b"XRANGE": {"hint": None},
-    # b"XREAD": {"hint": None},
-    b"INCR": {"hint": None},
+    command: {"hint": spec.hint}
+    for command, spec in COMMANDS.items()
+    if command is not Command.REPLCONF
+}
+
+REGISTERED_DISPATCH_COMMANDS = {
+    Command.SET,
+    Command.GET,
+    Command.RPUSH,
+    Command.LPUSH,
+    Command.LRANGE,
+    Command.LPOP,
+    Command.INCR,
 }
 
 
-SLAVE_RESPONDS_TO = [b"REPLCONF", b"GET", b"INFO"]
+SLAVE_RESPONDS_TO = {Command.REPLCONF, Command.GET, Command.INFO}
 
 REPL_CONF_STAR_SIZE = 37
 
@@ -119,16 +432,17 @@ async def is_bootstrap_sequence(msg):
         and (msg[0].upper() in map(lambda x: x[0].upper(), msg_seq))
         and (msg[1] and msg[1].upper() in map(lambda x: x[1].upper(), msg_seq))
     ):
-        print("is_bootstrap_sequence ", msg)
+        logger.debug("is_bootstrap_sequence {}", msg)
         return True
     return False
 
 
 async def is_broadcast_message(msg):
+    command = parse_command(msg[0]) if isinstance(msg, list) and msg else None
     if (
         isinstance(msg, list)
-        and msg[0].upper() in MAP_CALL_FN
-        and MAP_CALL_FN[msg[0].upper()]["_kind"] in {"w", "i"}
+        and command in MAP_CALL_FN
+        and MAP_CALL_FN[command]["_kind"] in {CommandKind.WRITE, CommandKind.INTERNAL}
         and not await is_bootstrap_sequence(msg)
         and len(msg) > 1
         and msg[1] not in [b"ACK"]
@@ -150,207 +464,58 @@ async def hex_to_bin(hex_str):
 
 async def client_connected(
     kv: dict,
-    meta: dict,
+    meta: ServerMeta,
     blpop_wait: dict,
-    callbacks: dict,
+    slave_callbacks: SlaveCallbacks,
     pending_messages: list,
-    connection_type: Literal["client", "replication"],
+    connection_type: ConnectionType,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    print("--" * 30)
-    print(f"Starting {connection_type=} Connection")
-    multi_wait = None
-    kv_watched = {}
-    client_snapshot = {}
-    client_id = uuid.uuid4().hex
-    bytes_processed = 0
-
-    # snapshot
-    async def _load_snapshot() -> dict:
-        nonlocal client_snapshot
-        return client_snapshot
-
-    async def _init_snapshot() -> dict:
-        nonlocal client_snapshot
-        nonlocal kv
-        client_snapshot = kv.copy()
-        return client_snapshot
-
-    async def _update_snapshot(res_kv) -> dict:
-        nonlocal client_snapshot
-        client_snapshot.update(res_kv)
-        return client_snapshot
-
-    async def _discard_snapshot() -> dict:
-        nonlocal client_snapshot
-        client_snapshot = dict()
-        return client_snapshot
-
-    async def _flush_snapshot():
-        nonlocal client_snapshot
-        nonlocal kv
-        kv.update(client_snapshot)
-
-    async def _compare_snapshot(comp_key: bytes) -> bool:
-        nonlocal client_snapshot
-        nonlocal kv
-        return (
-            (comp_key in kv and comp_key in client_snapshot)
-            and (kv[comp_key] == client_snapshot[comp_key])
-            or (comp_key not in kv or comp_key not in client_snapshot)
-        )
-
-    # multi
-    async def _init_multi_wait() -> list:
-        nonlocal multi_wait
-        multi_wait = list()
-        return multi_wait
-
-    async def _load_multi_wait() -> list | None:
-        nonlocal multi_wait
-        return multi_wait
-
-    async def _iter_multi_wait() -> list | None:
-        nonlocal multi_wait
-        return iter(multi_wait)
-
-    async def _update_multi_wait(msg) -> list:
-        nonlocal multi_wait
-        multi_wait.append(msg)
-        return multi_wait
-
-    async def _discard_multi_wait() -> None:
-        nonlocal multi_wait
-        multi_wait = None
-        return multi_wait
-
-    # watch
-    async def _load_kv_watched() -> dict:
-        nonlocal kv_watched
-        return kv_watched
-
-    async def _update_kv_watched(key, val=None) -> dict:
-        nonlocal kv_watched
-        if val:
-            kv_watched[key] = val
-        else:
-            kv_watched[key] = deepcopy(kv[key]) if key in kv else None
-        return kv_watched
-
-    async def _discard_kv_watched() -> None:
-        nonlocal kv_watched
-        kv_watched = dict()
-
-    # rdb
-    async def _send_rdb() -> None:
-        # FIX this when working with RDB
-        contents = await read_rdb()
-        binary = await hex_to_bin(contents)
-        buffer = io.BytesIO()
-        buffer.seek(0)
-        buffer.write(f"${len(binary)}\r\n".encode())
-        buffer.write(binary)
-        return buffer.getvalue()
-
-    role = meta["replication"]["role"]
-    is_master = role == "master"
-    is_slave = role == "slave"
-
-    async def _add_slave():
-        await callbacks["slave"]["add"](client_id, reader, writer)
-
-    async def _list_slaves():
-        return await callbacks["slave"]["list"]()
-
-    async def _broadcast_to_slaves(msg, bytes_processed=0):
-        await callbacks["slave"]["broadcast"](msg, bytes_processed)
-
-    async def _update_slave_bytes_proc(bytes_processed):
-        await callbacks["slave"]["update_bytes"](client_id, bytes_processed)
-
-    async def _update_connection_bytes_processed(val):
-        nonlocal bytes_processed
-        bytes_processed = val
+    logger.info("Starting connection_type='{}' Connection", connection_type.value)
+    session = ClientSession(kv, meta, slave_callbacks, connection_type, reader, writer)
+    role = meta.replication.role
+    is_master = role is Role.MASTER
+    is_slave = role is Role.SLAVE
 
     try:
         while True:
             if not pending_messages:
                 # client data
                 data = await reader.read(1024)
-                print(data)
+                logger.debug("Raw request payload: {}", data)
                 if not data:
-                    print("[client_connected] | Client Disconnected")
+                    logger.info("Client disconnected")
                     break
                 parser = RespParser()
                 parser.feed(data)
-                bytes_processed += parser.bsize
+                session.bytes_processed += parser.bsize
                 pending_messages = parser.parse_all()
 
             while pending_messages:
                 now_ = time.time()
                 # risky - align msgs
                 msg = pending_messages.pop(0)
-                print(f"[REQ] [PARSED]: {msg}")
-                print(f"[REQ] [..KV..]: {kv}")
+                logger.debug("[REQ] [PARSED]: {}", msg)
+                logger.debug("[REQ] [..KV..]: {}", kv)
 
                 response = await _message_handler(
                     msg,
                     kv,
                     meta,
                     blpop_wait,
-                    client_id,
+                    session.client_id,
                     now_,
-                    {
-                        # TODO: cant change the idenxes here
-                        # think of naming these as enums
-                        "snap": [
-                            _init_snapshot,
-                            _load_snapshot,
-                            _compare_snapshot,
-                            _update_snapshot,
-                            _flush_snapshot,
-                            _discard_snapshot,
-                        ],
-                        "multi": [
-                            _init_multi_wait,
-                            _load_multi_wait,
-                            _iter_multi_wait,
-                            _update_multi_wait,
-                            # X
-                            _discard_multi_wait,
-                        ],
-                        "watch": [
-                            _load_kv_watched,
-                            _update_kv_watched,
-                            _discard_kv_watched,
-                        ],
-                        "slave": [
-                            _add_slave,
-                            _list_slaves,
-                            _broadcast_to_slaves,
-                            _update_slave_bytes_proc,
-                        ],
-                        "rdb": [
-                            _send_rdb,
-                        ],
-                        "bytes": [
-                            _update_connection_bytes_processed,
-                        ],
-                    },
-                    bytes_processed,
+                    session.handler_callbacks(),
+                    session.bytes_processed,
                 )
 
                 if not response:
                     continue
 
-                # print("[Master?] ", is_master)
-                # print("[RESP]: ", response, " ? ", isinstance(response, tuple))
-                if is_slave and connection_type == "replication":
-                    if (
-                        isinstance(msg, list)
-                        and msg[0].upper() not in SLAVE_RESPONDS_TO
-                    ):
+                if is_slave and connection_type is ConnectionType.REPLICATION:
+                    command = parse_command(msg[0]) if isinstance(msg, list) else None
+                    if isinstance(msg, list) and command not in SLAVE_RESPONDS_TO:
                         # process silently
                         continue
 
@@ -370,270 +535,226 @@ async def client_connected(
                         await writer.drain()
 
                 if is_master and await is_broadcast_message(msg):
-                    if MAP_CALL_FN[msg[0].upper()]["_kind"] == "w":
+                    command = parse_command(msg[0])
+                    if MAP_CALL_FN[command]["_kind"] is CommandKind.WRITE:
                         mp = RespParser()
                         mp.feed(RespEncoder().encode(msg))
-                        meta["replication"][role]["master_repl_offset"] += mp.bsize
-                    await _broadcast_to_slaves(data, 0)
+                        meta.replication.master.master_repl_offset += mp.bsize
+                    await session.broadcast_to_slaves(data, 0)
 
                 if is_master:
-                    print(f"{meta['replication'][role]['master_repl_offset']=}")
+                    logger.debug(
+                        "meta.replication.master.master_repl_offset={}",
+                        meta.replication.master.master_repl_offset,
+                    )
 
     finally:
-        multi_wait = None
-        client_id = None
+        session.multi_wait = None
+        session.client_id = None
         writer.close()
         await writer.wait_closed()
-        print(f"Closing {connection_type=} Connection")
-        print("--" * 30)
+        logger.info("Closing connection_type='{}' Connection", connection_type.value)
 
 
-async def _message_handler(
-    msg,
-    kv: dict,
-    meta: dict,
-    blpop_wait: dict,
-    client_id: str,
-    now: float,
-    callbacks: list,
-    bytes_processed: int,
-):
-    bl_xread_wait = dict()
+async def _run_command(spec: CommandSpec, msg, kv: dict, now: float):
+    if inspect.iscoroutinefunction(spec.fn):
+        return await spec.fn(msg, kv, now)
+    return spec.fn(msg, kv, now)
 
-    (
-        _init_multi_wait,
-        _load_multi_wait,
-        _iter_multi_wait,
-        _update_multi_wait,
-        _discard_multi_wait,
-    ) = callbacks["multi"]
 
-    (
-        _init_snapshot,
-        _load_snapshot,
-        _compare_snapshot,
-        _update_snapshot,
-        _flush_snapshot,
-        _discard_snapshot,
-    ) = callbacks["snap"]
+async def _check_if_in_txn(callbacks: HandlerCallbacks):
+    return await callbacks.multi.load() is not None
 
-    _load_kv_watched, _update_kv_watched, _discard_kv_watched = callbacks["watch"]
 
-    _add_slave, _list_slaves, _broadcast_slaves, _update_slave_bytes = callbacks[
-        "slave"
-    ]
+async def _discard_txn(callbacks: HandlerCallbacks):
+    await callbacks.multi.discard()
+    await callbacks.snap.discard()
+    await callbacks.watch.discard()
 
-    role = meta["replication"]["role"]
-    is_master = role == "master"
-    is_slave = role == "slave"
 
-    async def _check_if_in_txn():
-        return await _load_multi_wait() is not None
+async def _flush_txn(callbacks: HandlerCallbacks):
+    await callbacks.snap.flush()
+    await callbacks.multi.discard()
 
-    async def _discard_txn():
-        await _discard_multi_wait()
-        await _discard_snapshot()
-        await _discard_kv_watched()
 
-    async def _flush_txn():
-        await _flush_snapshot()
-        await _discard_multi_wait()
+def _is_transaction_command(command: bytes):
+    return command in {Command.MULTI, Command.EXEC, Command.DISCARD}
+
+
+async def _handle_transaction_command(command: bytes, msg, ctx: HandlerContext):
+    callbacks = ctx.callbacks
+    if command is Command.DISCARD:
+        try:
+            if not await _check_if_in_txn(callbacks):
+                raise Exception("DISCARD without MULTI")
+            return RespEncoder().encode("OK", hint="simple")
+        except Exception:
+            return RespEncoder().encode(Error("ERR DISCARD without MULTI"))
+        finally:
+            await _discard_txn(callbacks)
+
+    if command is Command.EXEC:
+        try:
+            if not await _check_if_in_txn(callbacks):
+                raise Exception("EXEC without MULTI")
+            responses = []
+            await callbacks.snap.init()
+            snap_kv = await callbacks.snap.load()
+            watch_kv = await callbacks.watch.load()
+            for queued_msg in await callbacks.multi.iter():
+                if not queued_msg:
+                    continue
+                queued_command = parse_command(queued_msg[0])
+                spec = COMMANDS[queued_command]
+                spec.get_key(queued_msg)
+                hint = MAP_CALL_RESPONSE[queued_command]["hint"]
+                try:
+                    res_kv, res = await _run_command(spec, queued_msg, snap_kv, ctx.now)
+                    if spec.kind is CommandKind.WRITE:
+                        snap_kv = await callbacks.snap.update(res_kv)
+                        key, val = list(res_kv.items())[0]
+                        if watch_kv and key in watch_kv:
+                            if not await callbacks.snap.compare(key):
+                                raise ValueError
+                        watch_kv = await callbacks.watch.update(key, val)
+                    for k, v in watch_kv.items():
+                        if k in snap_kv and snap_kv[k] != v:
+                            raise ValueError
+                    responses.append((res, hint))
+                except TypeError as e:
+                    responses.append((Error(e), None))
+                except ValueError:
+                    await _discard_txn(callbacks)
+                    return RespEncoder().encode([], hint="nil")
+            return RespEncoder().encode(responses, multi_hints=True)
+        except Exception:
+            await _discard_txn(callbacks)
+            return RespEncoder().encode(Error("ERR EXEC without MULTI"))
+        finally:
+            await _flush_txn(callbacks)
+
+    if command is Command.MULTI:
+        await callbacks.multi.init()
 
     if (
-        await _check_if_in_txn()
-        or (isinstance(msg, list) and msg[0].upper() == b"MULTI")
-        or (isinstance(msg, list) and msg[0].upper() == b"EXEC")
-        or (isinstance(msg, list) and msg[0].upper() == b"DISCARD")
+        await _check_if_in_txn(callbacks)
+        and command in COMMANDS
+        or command is Command.MULTI
     ):
-        if msg[0].upper() == b"DISCARD":
-            try:
-                if not await _check_if_in_txn():
-                    raise Exception("DISCARD without MULTI")
-                return RespEncoder().encode("OK", hint="simple")
-            except Exception:
-                return RespEncoder().encode(Error("ERR DISCARD without MULTI"))
-            finally:
-                await _discard_txn()
+        try:
+            queued_msg, resp = await multi(
+                msg, ctx.kv, ctx.client_id, await callbacks.multi.load()
+            )
+            await callbacks.multi.update(queued_msg)
+            return RespEncoder().encode(resp, hint="simple")
+        except Exception as e:
+            logger.exception("Failed to queue transaction command")
+            return RespEncoder().encode(Error(e))
 
-        if msg[0].upper() == b"EXEC":
-            try:
-                if not await _check_if_in_txn():
-                    raise Exception("EXEC without MULTI")
-                responses = []
-                await _init_snapshot()
-                # snapshot of db
-                snap_kv = await _load_snapshot()
-                watch_kv = await _load_kv_watched()
-                for msg in await _iter_multi_wait():
-                    if not msg:
-                        # this is the None when we initilized multi
-                        continue
-                    fn = MAP_CALL_FN[msg[0].upper()]["fn"]
-                    key = MAP_CALL_FN[msg[0].upper()]["get_key"](msg)
-                    is_w = MAP_CALL_FN[msg[0].upper()]["_kind"] == "w"
-                    hint = MAP_CALL_RESPONSE[msg[0].upper()]["hint"]
-                    res_kv = {}
-                    try:
-                        if inspect.iscoroutinefunction(fn):
-                            res_kv, res = await fn(msg, snap_kv, now)
-                        else:
-                            res_kv, res = fn(msg, snap_kv, now)
-                        # this got updated
-                        if is_w:
-                            snap_kv = await _update_snapshot(res_kv)
-                            # extract what got updated
-                            key, val = list(res_kv.items())[0]
-                            if watch_kv and key in watch_kv:
-                                if not await _compare_snapshot(key):
-                                    raise ValueError
-                            watch_kv = await _update_kv_watched(key, val)
-                        for k, v in watch_kv.items():
-                            if k in snap_kv and snap_kv[k] != v:
-                                raise ValueError
-                        responses.append((res, hint))
-                    except TypeError as e:
-                        responses.append((Error(e), None))
-                    except ValueError:
-                        await _discard_txn()
-                        return RespEncoder().encode([], hint="nil")
-                return RespEncoder().encode(responses, multi_hints=True)
-            except Exception:
-                await _discard_txn()
-                return RespEncoder().encode(Error("ERR EXEC without MULTI"))
-            finally:
-                await _flush_txn()
 
-        if msg[0].upper() == b"MULTI":
-            await _init_multi_wait()
-
-        if (await _check_if_in_txn() and msg[0].upper() in MAP_CALL_FN) or (
-            msg[0].upper() == b"MULTI"
-        ):
-            try:
-                msg, resp = await multi(msg, kv, client_id, await _load_multi_wait())
-                await _update_multi_wait(msg)
-                return RespEncoder().encode(resp, hint="simple")
-            except Exception as e:
-                traceback.print_exc()
-                return RespEncoder().encode(Error(e))
-
-    if isinstance(msg, list) and msg[0].upper() == b"WATCH":
-        if await _check_if_in_txn():
+async def _handle_watch_command(command: bytes, msg, ctx: HandlerContext):
+    if command is Command.WATCH:
+        if await _check_if_in_txn(ctx.callbacks):
             return RespEncoder().encode(Error("ERR WATCH inside MULTI is not allowed"))
         for key in msg[1:]:
-            await _update_kv_watched(key)
+            await ctx.callbacks.watch.update(key)
         return RespEncoder().encode("OK", hint="simple")
 
-    if isinstance(msg, list) and msg[0].upper() == b"UNWATCH":
-        await _discard_kv_watched()
+    if command is Command.UNWATCH:
+        await ctx.callbacks.watch.discard()
         return RespEncoder().encode("OK", hint="simple")
 
-    # inline
-    if isinstance(msg, list) and msg[0].upper() == b"PING":
+
+async def _handle_registered_command(command: bytes, msg, ctx: HandlerContext):
+    spec = COMMANDS[command]
+    try:
+        _, result = await _run_command(spec, msg, ctx.kv, ctx.now)
+    except Exception as e:
+        if not spec.catch_errors:
+            raise
+        logger.exception("Registered command failed")
+        return RespEncoder().encode(Error(e))
+    return RespEncoder().encode(spec.response_value(result), hint=spec.hint)
+
+
+async def _handle_basic_command(command: bytes, msg, ctx: HandlerContext):
+    if command is Command.PING:
         return RespEncoder().encode("PONG", hint="simple")
 
-    # inline
-    if isinstance(msg, list) and msg[0].upper() == b"ECHO":
+    if command is Command.ECHO:
         response = bytearray()
         for m in msg[1:]:
             response.extend(RespEncoder().encode(m.decode()))
         return bytes(response)
 
-    if isinstance(msg, list) and msg[0].upper() == b"SET":
-        _, has_set = await setk(msg, kv, now)
-        return RespEncoder().encode(has_set, hint="simple")
+    if command is Command.TYPE:
+        key = msg[1]
+        kind = ctx.kv.get(key, {"_kind": None}).get("_kind", None)
+        if kind is None:
+            kind = "none"
+        return RespEncoder().encode(kind, hint="simple")
 
-    if isinstance(msg, list) and msg[0].upper() == b"GET":
-        _, val_or_none = await getk(msg, kv, now)
-        return RespEncoder().encode(val_or_none)
 
-    if isinstance(msg, list) and msg[0].upper() in (b"RPUSH", b"LPUSH"):
-        _, arr = await push(msg, kv)
-        return RespEncoder().encode(len(arr))
-
-    if isinstance(msg, list) and msg[0].upper() == b"LRANGE":
-        _, arr = await lrange(msg, kv)
-        return RespEncoder().encode(arr)
-
-    # inline
-    if isinstance(msg, list) and msg[0].upper() == b"LLEN":
+async def _handle_list_command(command: bytes, msg, ctx: HandlerContext):
+    if command is Command.LLEN:
         lname = msg[1]
-        larr = kv.get(lname, [])
+        larr = ctx.kv.get(lname, [])
         return RespEncoder().encode(len(larr))
 
-    if isinstance(msg, list) and msg[0].upper() == b"LPOP":
-        _, elem = await pop(msg, kv)
-        return RespEncoder().encode(elem)
-
-    if isinstance(msg, list) and msg[0].upper() == b"BLPOP":
+    if command is Command.BLPOP:
         sleep_time = 0.01
         wait_time = 0.0
-        timeout = math.inf
 
-        # Note: --
         async def _update_client_list(lname, client_id, timeout):
-            # update wait client list
-            if lname not in blpop_wait:
-                blpop_wait[lname] = {}
-            if client_id not in blpop_wait[lname]:
-                blpop_wait[lname][client_id] = timeout
+            if lname not in ctx.blpop_wait:
+                ctx.blpop_wait[lname] = {}
+            if client_id not in ctx.blpop_wait[lname]:
+                ctx.blpop_wait[lname][client_id] = timeout
 
-        # --
         while True:
-            resp_kv, timeout = await blpop(msg, kv)
+            resp_kv, timeout = await blpop(msg, ctx.kv)
             lname = list(resp_kv.keys())[0]
             elem = list(resp_kv.values())[0]
-            await _update_client_list(lname, client_id, timeout)
-            for cid in blpop_wait[lname].keys():
-                if cid != client_id:
+            await _update_client_list(lname, ctx.client_id, timeout)
+            for cid in ctx.blpop_wait[lname].keys():
+                if cid != ctx.client_id:
                     continue
-                if not blpop_wait[lname]:
+                if not ctx.blpop_wait[lname]:
                     return RespEncoder().encode([], hint="nil")
 
-                if elem and wait_time <= blpop_wait[lname][cid]:
-                    blpop_wait[lname].pop(cid, None)
+                if elem and wait_time <= ctx.blpop_wait[lname][cid]:
+                    ctx.blpop_wait[lname].pop(cid, None)
                     return RespEncoder().encode([lname, elem])
-                elif not elem and wait_time > blpop_wait[lname][cid]:
+                elif not elem and wait_time > ctx.blpop_wait[lname][cid]:
                     return RespEncoder().encode([], hint="nil")
 
             await asyncio.sleep(sleep_time)
             wait_time += sleep_time
             timeout -= 1
 
-    # inline
-    if isinstance(msg, list) and msg[0].upper() == b"TYPE":
-        key = msg[1]
-        kind = kv.get(key, {"_kind": None}).get("_kind", None)
-        if kind is None:
-            kind = "none"
-        return RespEncoder().encode(kind, hint="simple")
 
-    if isinstance(msg, list) and msg[0].upper() == b"XADD":
-        # XADD stream_key 1526919030474-0 temperature 36 humidity 95
-        # "1526919030474-0"
+async def _handle_stream_command(command: bytes, msg, ctx: HandlerContext):
+    if command is Command.XADD:
         try:
-            _, key = await xadd(msg, kv, now)
+            _, key = await xadd(msg, ctx.kv, ctx.now)
             return RespEncoder().encode(key)
         except Exception as e:
-            traceback.print_exc()
+            logger.exception("XADD command failed")
             return RespEncoder().encode(Error(message=str(e)))
 
-    if isinstance(msg, list) and msg[0].upper() == b"XRANGE":
-        _, res = await xrange_(msg, kv)
+    if command is Command.XRANGE:
+        _, res = await xrange_(msg, ctx.kv)
         return RespEncoder().encode(res)
 
-    if isinstance(msg, list) and msg[0].upper() == b"XREAD":
+    if command is Command.XREAD:
         sleep_time = 0.001
 
-        # Note: --
         async def _update_client_list(sname, client_id, timeout):
-            # update wait client list
-            if sname not in bl_xread_wait:
-                bl_xread_wait[sname] = {}
-            if client_id not in bl_xread_wait[sname]:
-                bl_xread_wait[sname][client_id] = timeout
+            if sname not in ctx.bl_xread_wait:
+                ctx.bl_xread_wait[sname] = {}
+            if client_id not in ctx.bl_xread_wait[sname]:
+                ctx.bl_xread_wait[sname][client_id] = timeout
 
-        # handle blocking case
         waited_for = 0.0
         timeout = math.inf
         is_blocking = False
@@ -642,52 +763,40 @@ async def _message_handler(
             is_blocking = True
             sname = msg[4]
             if msg[2] != b"0":
-                # there is a timeout
                 timeout = float(msg[2]) / 1000.0
-            await _update_client_list(sname, client_id, timeout)
+            await _update_client_list(sname, ctx.client_id, timeout)
         if is_blocking:
             msg = [msg[0]] + msg[3:]
         while True:
-            _, resp = await xread(msg, kv, now, is_blocking)
+            _, resp = await xread(msg, ctx.kv, ctx.now, is_blocking)
             if not is_blocking:
                 return RespEncoder().encode(resp, hint=("nil" if not resp else ""))
 
-            if client_id in bl_xread_wait[sname]:
-                if (resp and waited_for <= bl_xread_wait[sname][client_id]) or (
-                    not resp and waited_for > bl_xread_wait[sname][client_id]
+            if ctx.client_id in ctx.bl_xread_wait[sname]:
+                if (resp and waited_for <= ctx.bl_xread_wait[sname][ctx.client_id]) or (
+                    not resp and waited_for > ctx.bl_xread_wait[sname][ctx.client_id]
                 ):
-                    bl_xread_wait[sname].pop(client_id, None)
+                    ctx.bl_xread_wait[sname].pop(ctx.client_id, None)
                     return RespEncoder().encode(resp, hint=("nil" if not resp else ""))
                 waited_for += sleep_time
                 await asyncio.sleep(sleep_time)
 
-    if isinstance(msg, list) and msg[0].upper() == b"INCR":
-        try:
-            _, resp = await incr(msg, kv)
-            return RespEncoder().encode(resp)
-        except Exception as e:
-            traceback.print_exc()
-            return RespEncoder().encode(Error(e))
 
-    # INFO
-    if isinstance(msg, list) and msg[0].upper() == b"INFO":
-        info = f"role:{role}"
+async def _handle_replication_command(command: bytes, msg, ctx: HandlerContext):
+    if command is Command.INFO:
+        info = f"role:{ctx.role.value}"
         resp = [info]
-        for k, v in meta.get("replication", {}).get(role, {}).items():
+        for k, v in ctx.meta.replication.current_role_items():
             resp.append(f"{k}:{v}")
         return RespEncoder().encode("\r\n".join(resp))
 
-    # REPLCONF # master
-    if isinstance(msg, list) and msg[0].upper() == b"REPLCONF":
-        # slave bootstrap
-        # REPLCONF listening-port <PORT> — expecting +OK\r\n
+    if command is Command.REPLCONF:
         if msg[1].upper() == b"LISTENING-PORT":
-            if is_slave:
+            if ctx.is_slave:
                 return
             return RespEncoder().encode("OK", hint="simple")
-        # REPLCONF capa psync2 — expecting +OK\r\n
         elif msg[1].upper() == b"CAPA":
-            if is_slave:
+            if ctx.is_slave:
                 return
             return RespEncoder().encode("OK", hint="simple")
         elif msg[1].upper() == b"ACK":
@@ -695,49 +804,43 @@ async def _message_handler(
                 proc = int(msg[2].decode())
             except ValueError:
                 proc = 0
-            return None, [("internal", partial(_update_slave_bytes, proc))]
-        # master -> slave
+            return None, [("internal", partial(ctx.callbacks.slave.update_bytes, proc))]
         elif msg[1].upper() == b"GETACK":
-            if is_master:
+            if ctx.is_master:
                 return
             proc = (
                 0
-                if bytes_processed <= REPL_CONF_STAR_SIZE
-                else bytes_processed - REPL_CONF_STAR_SIZE
+                if ctx.bytes_processed <= REPL_CONF_STAR_SIZE
+                else ctx.bytes_processed - REPL_CONF_STAR_SIZE
             )
-            await callbacks["bytes"][0](proc + REPL_CONF_STAR_SIZE)
+            await ctx.callbacks.bytes.update_connection(proc + REPL_CONF_STAR_SIZE)
             res = ["REPLCONF", "ACK", f"{proc}"]
             return RespEncoder().encode(res)
         else:
             raise NotImplementedError
 
-    # PSYNC # master
-    if isinstance(msg, list) and msg[0].upper() == b"PSYNC":
-        if is_slave:
+    if command is Command.PSYNC:
+        if ctx.is_slave:
             return
-        # slave bootstrap
-        # "PSYNC", "?", "-1" - +FULLRESYNC <REPL_ID> 0\r\n
-        replid = meta["replication"][role]["master_replid"]
-        offset = str(meta["replication"][role]["master_repl_offset"])
+        replid = ctx.meta.replication.master.master_replid
+        offset = str(ctx.meta.replication.master.master_repl_offset)
         res = ["FULLRESYNC", replid, offset]
         return RespEncoder().encode(" ".join(res), hint="simple"), [
-            ("external", callbacks["rdb"][0]),
-            ("internal", _add_slave),
+            ("external", ctx.callbacks.rdb.send),
+            ("internal", ctx.callbacks.slave.add),
         ]
 
-    # WAIT # master
-    if isinstance(msg, list) and msg[0].upper() == b"WAIT":
-        if is_slave:
+    if command is Command.WAIT:
+        if ctx.is_slave:
             return
-        # WAIT <numreplicas> <timeout>
-        # ["REPLCONF" "GETACK" "*"]
-        # broadcast
-        connected_slaves = await _list_slaves()
+        connected_slaves = await ctx.callbacks.slave.list()
 
         if not len(connected_slaves.keys()):
             return RespEncoder().encode(0)
 
-        await _broadcast_slaves(RespEncoder().encode(["REPLCONF", "GETACK", "*"]))
+        await ctx.callbacks.slave.broadcast(
+            RespEncoder().encode(["REPLCONF", "GETACK", "*"])
+        )
 
         numreplicas = int(msg[1].decode())
         timeout = float(msg[2].decode())
@@ -746,41 +849,102 @@ async def _message_handler(
         start_ = 0
         responded = set()
         while len(responded) < numreplicas and start_ < timeout:
-            connected_slaves = await _list_slaves()
+            connected_slaves = await ctx.callbacks.slave.list()
             for clid, (_, _, bp) in connected_slaves.items():
                 if clid in responded:
                     continue
                 if (
                     bp is not None
-                    and bp >= meta["replication"][role]["master_repl_offset"]
+                    and bp >= ctx.meta.replication.master.master_repl_offset
                 ):
                     responded.add(clid)
             await asyncio.sleep(sleep_time)
             start_ += 100
-        print(
-            "WAIT | ",
+        logger.debug(
+            "WAIT | responded={} bytes_processed={} master_repl_offset={}",
             len(responded),
-            bytes_processed,
-            meta["replication"][role]["master_repl_offset"],
+            ctx.bytes_processed,
+            ctx.meta.replication.master.master_repl_offset,
         )
         return RespEncoder().encode(len(responded))
 
 
-async def slave_bootstrap(
-    kv: dict,
-    meta: dict,
-    blpop_wait: dict,
-    callbacks: dict,
-):
+async def _handle_config_command(command: bytes, msg, ctx: HandlerContext):
+    # redis-cli CONFIG GET dir
+    if command is Command.CONFIG:
+        if msg[1].upper() == b"GET" and msg[2].upper() == b"DIR":
+            resp = ["dir", ctx.meta.config.db_directory]
+            return RespEncoder().encode(resp)
+        # if msg[1].upper() == b"GET" and msg[2].upper() == b"DIR":
+        # , ctx.meta.config.db_filename
 
-    if meta["replication"]["role"] != "slave":
+
+async def _message_handler(
+    msg,
+    kv: dict,
+    meta: ServerMeta,
+    blpop_wait: dict,
+    client_id: str,
+    now: float,
+    callbacks: HandlerCallbacks,
+    bytes_processed: int,
+):
+    if not isinstance(msg, list):
         return
 
-    replica_of = meta["replication"]["slave"]["replica_of"]
-    _, serving_port = (
-        meta["replication"]["info"]["host"],
-        meta["replication"]["info"]["port"],
+    command = parse_command(msg[0])
+    if command is None:
+        return
+    ctx = HandlerContext(
+        kv=kv,
+        meta=meta,
+        blpop_wait=blpop_wait,
+        client_id=client_id,
+        now=now,
+        callbacks=callbacks,
+        bytes_processed=bytes_processed,
+        bl_xread_wait={},
     )
+
+    if await _check_if_in_txn(callbacks) or _is_transaction_command(command):
+        response = await _handle_transaction_command(command, msg, ctx)
+        if response is not None:
+            return response
+
+    if command in {Command.WATCH, Command.UNWATCH}:
+        return await _handle_watch_command(command, msg, ctx)
+
+    if command in REGISTERED_DISPATCH_COMMANDS:
+        return await _handle_registered_command(command, msg, ctx)
+
+    if command in {Command.PING, Command.ECHO, Command.TYPE}:
+        return await _handle_basic_command(command, msg, ctx)
+
+    if command in {Command.LLEN, Command.BLPOP}:
+        return await _handle_list_command(command, msg, ctx)
+
+    if command in {Command.XADD, Command.XRANGE, Command.XREAD}:
+        return await _handle_stream_command(command, msg, ctx)
+
+    if command in {Command.INFO, Command.REPLCONF, Command.PSYNC, Command.WAIT}:
+        return await _handle_replication_command(command, msg, ctx)
+
+    if command in {Command.CONFIG}:
+        return await _handle_config_command(command, msg, ctx)
+
+
+async def slave_bootstrap(
+    kv: dict,
+    meta: ServerMeta,
+    blpop_wait: dict,
+    slave_callbacks: SlaveCallbacks,
+):
+
+    if meta.replication.role is not Role.SLAVE:
+        return
+
+    replica_of = meta.replication.slave.replica_of
+    _, serving_port = meta.replication.info.host, meta.replication.info.port
 
     master, port = replica_of.split(" ")
     parser = RespParser()
@@ -789,7 +953,7 @@ async def slave_bootstrap(
     reader, writer = await asyncio.open_connection(master, int(port))
     for req_res in await get_slave_bootstrap_req_res(serving_port):
         req, res = req_res["req"], req_res["res"]
-        print(f"[SLAVE]: {req[0]} ->")
+        logger.debug("[SLAVE]: {} ->", req[0])
         writer.write(RespEncoder().encode(req))
         await writer.drain()
         payload = await reader.read(1024)
@@ -799,20 +963,20 @@ async def slave_bootstrap(
                 isinstance(res, types.FunctionType) and not res(msg)
             ):
                 if isinstance(msg, bytes):
-                    print(f"[SLAVE][RDB]: {msg}")
+                    logger.debug("[SLAVE][RDB]: {}", msg)
                 else:
-                    print(f"[SLAVE][NOP]: {msg}")
+                    logger.debug("[SLAVE][NOP]: {}", msg)
                     pending_messages.append(msg)
             else:
-                print(f"[SLAVE][RES]: {msg}")
+                logger.debug("[SLAVE][RES]: {}", msg)
 
     await client_connected(
         kv,
         meta,
         blpop_wait,
-        callbacks,
+        slave_callbacks,
         pending_messages,
-        "replication",
+        ConnectionType.REPLICATION,
         reader,
         writer,
     )
@@ -824,12 +988,12 @@ async def main() -> None:
     # slaves
     async def _ad_slave(client_id, r, w):
         nonlocal connected_slaves
-        print("[_ad_slave] ", client_id)
+        logger.debug("[_ad_slave] {}", client_id)
         connected_slaves[client_id] = (r, w, 0)
 
     async def _rm_slave(client_id):
         nonlocal connected_slaves
-        print("[_rm_slave] ", client_id)
+        logger.debug("[_rm_slave] {}", client_id)
         try:
             _, w, _ = connected_slaves.pop(client_id, None)
             w.close()
@@ -840,29 +1004,32 @@ async def main() -> None:
     async def _broadcast_to_slaves(msg, bytes_processed=0):
         nonlocal connected_slaves
         for clid, (r, w, prev) in connected_slaves.items():
-            print("[_broadcast_to_slaves] ", clid, msg, bytes_processed)
+            logger.debug(
+                "[_broadcast_to_slaves] client_id={} msg={} bytes_processed={}",
+                clid,
+                msg,
+                bytes_processed,
+            )
             try:
                 w.write(msg)
                 await w.drain()
                 connected_slaves[clid] = (r, w, prev + bytes_processed)
-            except Exception as e:
-                traceback.print_exc()
-                print("[_broadcast_to_slaves] ", e)
+            except Exception:
+                logger.exception("[_broadcast_to_slaves] failed")
 
     async def _close_slaves():
         nonlocal connected_slaves
         for clid in connected_slaves:
             try:
                 await _rm_slave(clid)
-            except Exception as e:
-                traceback.print_exc()
-                print("[_close_slaves] ", e)
+            except Exception:
+                logger.exception("[_close_slaves] failed")
         connected_slaves = {}
 
     async def _get_slaves():
         nonlocal connected_slaves
-        print(
-            "_get_slaves ",
+        logger.debug(
+            "_get_slaves {}",
             dict(
                 zip(
                     list(connected_slaves.keys()),
@@ -878,14 +1045,12 @@ async def main() -> None:
             r, w, _ = connected_slaves[client_id]
             connected_slaves[client_id] = (r, w, count_proc)
 
-    slave_fns = {
-        "add": _ad_slave,
-        "del": _rm_slave,
-        "broadcast": _broadcast_to_slaves,
-        "disconnect": _close_slaves,
-        "list": _get_slaves,
-        "update_bytes": _update_slave_bytes_proc,
-    }
+    slave_callbacks = SlaveCallbacks(
+        add=_ad_slave,
+        list=_get_slaves,
+        broadcast=_broadcast_to_slaves,
+        update_bytes=_update_slave_bytes_proc,
+    )
     # ----------------
     _HOST_ = "localhost"
     parser = ArgumentParser()
@@ -905,25 +1070,39 @@ async def main() -> None:
         help="Describe the replica",
         metavar="Replication",
     )
+    # --dir
+    parser.add_argument(
+        "--dir",
+        dest="directory",
+        help="DB Directory",
+        metavar="RDB",
+        default=".",
+    )
+    # --dbfilename
+    parser.add_argument(
+        "--dbfilename",
+        dest="db_filename",
+        help="DB Filename",
+        metavar="RDB",
+        default="rdbfile.hex",
+    )
     args = parser.parse_args()
     kv = {}
-    meta = {
-        "replication": {
-            "id": uuid.uuid4().hex,
-            "role": "master" if args.replica_of is None else "slave",
-            "info": {
-                "host": _HOST_,
-                "port": args.port,
-            },
-            "master": {
-                "master_replid": "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb",
-                "master_repl_offset": 0,
-            },
-            "slave": {
-                "replica_of": args.replica_of,
-            },
-        }
-    }
+    meta = ServerMeta(
+        config=ConfigMeta(
+            db_directory=args.directory,
+            db_filename=args.db_filename,
+        ),
+        replication=ReplicationMeta(
+            id=uuid.uuid4().hex,
+            role=Role.MASTER if args.replica_of is None else Role.SLAVE,
+            info=ReplicationInfo(host=_HOST_, port=args.port),
+            master=MasterReplication(
+                master_replid="8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb"
+            ),
+            slave=SlaveReplication(replica_of=args.replica_of),
+        ),
+    )
 
     blpop_wait = dict()
     cc = partial(
@@ -931,9 +1110,9 @@ async def main() -> None:
         kv,
         meta,
         blpop_wait,
-        {"slave": slave_fns},
+        slave_callbacks,
         [],
-        "client",
+        ConnectionType.CLIENT,
     )
 
     server = await asyncio.start_server(
@@ -945,7 +1124,7 @@ async def main() -> None:
     async with server:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(server.serve_forever())
-            tg.create_task(slave_bootstrap(kv, meta, blpop_wait, {"slave": slave_fns}))
+            tg.create_task(slave_bootstrap(kv, meta, blpop_wait, slave_callbacks))
 
         await _close_slaves()
 
