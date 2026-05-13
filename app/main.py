@@ -14,7 +14,21 @@ import types
 from typing import Callable
 from loguru import logger
 from .resp import RespParser, RespEncoder, Error
-from .cmd import setk, getk, push, lrange, pop, blpop, xadd, xrange_, xread, incr, multi
+from .cmd import (
+    setk,
+    getk,
+    push,
+    lrange,
+    pop,
+    blpop,
+    xadd,
+    xrange_,
+    xread,
+    incr,
+    multi,
+    keys,
+)
+from .rdb import read_rdb, hex_to_bin, parse_rdb
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -55,6 +69,7 @@ class Command(bytes, Enum):
     XRANGE = b"XRANGE"
     XREAD = b"XREAD"
     CONFIG = b"CONFIG"
+    KEYS = b"KEYS"
 
 
 class CommandKind(Enum):
@@ -287,7 +302,9 @@ class ClientSession:
         self.kv_watched = dict()
 
     async def send_rdb(self) -> None:
-        contents = await read_rdb()
+        contents = await read_rdb(
+            self.meta.config.db_directory, self.meta.config.db_filename
+        )
         binary = await hex_to_bin(contents)
         buffer = io.BytesIO()
         buffer.seek(0)
@@ -372,6 +389,7 @@ COMMANDS = {
     Command.CONFIG: CommandSpec(
         CommandKind.READ, lambda: ().throw(NotImplementedError), lambda x: x[1]
     ),
+    Command.KEYS: CommandSpec(CommandKind.READ, keys, lambda x: x[1]),
 }
 
 MAP_CALL_FN = {
@@ -397,6 +415,7 @@ REGISTERED_DISPATCH_COMMANDS = {
     Command.LRANGE,
     Command.LPOP,
     Command.INCR,
+    Command.KEYS,
 }
 
 
@@ -449,17 +468,6 @@ async def is_broadcast_message(msg):
     ):
         return True
     return False
-
-
-async def read_rdb():
-    file_path = BASE_DIR / "rdb.hex"
-    data = await asyncio.to_thread(lambda: open(file_path).read())
-    return data
-
-
-async def hex_to_bin(hex_str):
-    data = bytes.fromhex(hex_str)
-    return data
 
 
 async def client_connected(
@@ -1076,7 +1084,7 @@ async def main() -> None:
         dest="directory",
         help="DB Directory",
         metavar="RDB",
-        default=".",
+        default=BASE_DIR,
     )
     # --dbfilename
     parser.add_argument(
@@ -1084,7 +1092,7 @@ async def main() -> None:
         dest="db_filename",
         help="DB Filename",
         metavar="RDB",
-        default="rdbfile.hex",
+        default="rdb.hex",
     )
     args = parser.parse_args()
     kv = {}
@@ -1103,6 +1111,12 @@ async def main() -> None:
             slave=SlaveReplication(replica_of=args.replica_of),
         ),
     )
+    # read RDB
+    try:
+        metadata, dbs = await parse_rdb(args.directory, args.db_filename)
+        kv = dbs[0].copy()
+    except FileNotFoundError:
+        ...
 
     blpop_wait = dict()
     cc = partial(

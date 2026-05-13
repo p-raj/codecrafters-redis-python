@@ -8,7 +8,7 @@ async def setk(msg: bytes, kv: dict, now: float, *args, **kwargs):
     ex = None
     timeout = -1
     if len(msg) > 4:
-        ex = msg[3]
+        ex = msg[3].upper()
     if len(msg) > 5:
         timeout = msg[4]
     if ex == b"PX":
