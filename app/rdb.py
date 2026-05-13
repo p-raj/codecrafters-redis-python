@@ -51,9 +51,12 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
     # =========================================================
     # Debug Helpers
     # =========================================================
-    def debug_stream(stream, n=32):
+    def debug_stream(stream, n: int | None = None):
         pos = stream.tell()
-        data = stream.read(n)
+        if n:
+            data = stream.read(n)
+        else:
+            data = stream.read()
         print(f"[DEBUG] pos={pos}")
         print(data)
         print(data.hex(" "))
@@ -207,93 +210,77 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
     # =========================================================
     def parse_metadata(stream):
         kv = {}
-        while True:
-            nxt = peek(stream)
-            if nxt in Opcode:
-                break
-            key = read_string(stream)
-            value = read_string(stream)
-            print("[META][KEY]", key)
-            print("[META][VAL]", value)
-            kv[key] = value
-            debug_stream(stream)
-            print("--" * 30)
+        key = read_string(stream)
+        value = read_string(stream)
+        print("[META][KEY]", key)
+        print("[META][VAL]", value)
+        kv[key] = value
+        debug_stream(stream)
+        print("--" * 30)
         return kv
 
     def parse_no_expire_time(stream, value_type):
         kv = {}
-        while True:
-            nxt = peek(stream)
-            if nxt in Opcode:
-                break
-            match value_type:
-                case ValueType.STRING:
-                    key = read_string(stream)
-                    value = read_string(stream)
-                case _:
-                    raise NotImplementedError(value_type)
-            print("[NO EXPIRE][KEY]", key)
-            print("[NO EXPIRE][VAL]", value)
-            kv[key] = {
-                "_kind": get_primitive_type(value),
-                "value": value,
-                "ttl": -1,
-                "_ex": "EX",
-            }
-            debug_stream(stream)
-            print("--" * 30)
+        match value_type:
+            case ValueType.STRING:
+                key = read_string(stream)
+                value = read_string(stream)
+            case _:
+                raise NotImplementedError(value_type)
+        print("[NO EXPIRE][KEY]", key)
+        print("[NO EXPIRE][VAL]", value)
+        kv[key] = {
+            "_kind": get_primitive_type(value),
+            "value": value,
+            "ttl": -1,
+            "_ex": "EX",
+        }
+        debug_stream(stream)
+        print("--" * 30)
         return kv
 
     def parse_expiretime(stream):
         kv = {}
-        while True:
-            nxt = peek(stream)
-            if nxt in Opcode:
-                break
-            ttl = read_u32(stream)
-            value_type = read_value_type(stream)
-            match value_type:
-                case ValueType.STRING:
-                    key = read_string(stream)
-                    value = read_string(stream)
-                case _:
-                    raise NotImplementedError(value_type)
-            print("[EXPIRE][KEY]", key)
-            print("[EXPIRE][VAL]", value)
-            kv[key] = {
-                "_kind": get_primitive_type(value),
-                "value": value,
-                "ttl": ttl,
-                "_ex": "EX",
-            }
-            debug_stream(stream)
-            print("--" * 30)
+        ttl = read_u32(stream)
+        value_type = read_value_type(stream)
+        match value_type:
+            case ValueType.STRING:
+                key = read_string(stream)
+                value = read_string(stream)
+            case _:
+                raise NotImplementedError(value_type)
+        print("[EXPIRE][KEY]", key)
+        print("[EXPIRE][VAL]", value)
+        kv[key] = {
+            "_kind": get_primitive_type(value),
+            "value": value,
+            "ttl": ttl,
+            "_ex": "EX",
+        }
+        debug_stream(stream)
+        print("--" * 30)
         return kv
 
     def parse_expiretime_ms(stream):
         kv = {}
-        while True:
-            nxt = peek(stream)
-            if nxt in Opcode:
-                break
-            ttl = read_u64(stream)
-            value_type = read_value_type(stream)
-            match value_type:
-                case ValueType.STRING:
-                    key = read_string(stream)
-                    value = read_string(stream)
-                case _:
-                    raise NotImplementedError(value_type)
-            print("[MS EXPIRE][KEY]", key)
-            print("[MS EXPIRE][VAL]", value)
-            kv[key] = {
-                "_kind": get_primitive_type(value),
-                "value": value,
-                "ttl": ttl / 1000.0,
-                "_ex": "PX",
-            }
-            debug_stream(stream)
-            print("--" * 30)
+        ttl = read_u64(stream)
+        value_type = read_value_type(stream)
+        match value_type:
+            case ValueType.STRING:
+                key = read_string(stream)
+                value = read_string(stream)
+            case _:
+                raise NotImplementedError(value_type)
+        print("[MS EXPIRE][KEY]", key)
+        print("[MS EXPIRE][VAL]", value)
+        kv[key] = {
+            "_kind": get_primitive_type(value),
+            "value": value,
+            "ttl": ttl / 1000.0,
+            "_ex": "PX",
+        }
+        debug_stream(stream)
+        print("--" * 30)
         return kv
 
     # =========================================================
@@ -307,6 +294,7 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
         )
     )
     stream = io.BytesIO(data)
+    debug_stream(stream)
     # ---------------------------------------------------------
     # Header
     # ---------------------------------------------------------
