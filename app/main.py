@@ -561,7 +561,9 @@ async def client_connected(
                 if not response:
                     continue
 
-                await write_to_aof(meta, msg, data)
+                mp = RespParser()
+                mp.feed(RespEncoder().encode(msg))
+                await write_to_aof(meta, msg, mp)
 
                 if is_slave and connection_type is ConnectionType.REPLICATION:
                     command = parse_command(msg[0]) if isinstance(msg, list) else None
@@ -587,8 +589,6 @@ async def client_connected(
                 if is_master and await is_broadcast_message(msg):
                     command = parse_command(msg[0])
                     if MAP_CALL_FN[command]["_kind"] is CommandKind.WRITE:
-                        mp = RespParser()
-                        mp.feed(RespEncoder().encode(msg))
                         meta.replication.master.master_repl_offset += mp.bsize
                     await session.broadcast_to_slaves(data, 0)
 
