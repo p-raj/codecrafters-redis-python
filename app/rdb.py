@@ -3,6 +3,7 @@ from pathlib import Path
 import asyncio
 import io
 from enum import Enum
+from loguru import logger
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -57,9 +58,9 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
             data = stream.read(n)
         else:
             data = stream.read()
-        print(f"[DEBUG] pos={pos}")
-        print(data)
-        print(data.hex(" "))
+        logger.debug(f"[DEBUG] pos={pos}")
+        logger.debug(data)
+        logger.debug(data.hex(" "))
         stream.seek(pos)
 
     def peek(stream, n=1):
@@ -212,11 +213,11 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
         kv = {}
         key = read_string(stream)
         value = read_string(stream)
-        print("[META][KEY]", key)
-        print("[META][VAL]", value)
+        logger.debug("[META][KEY]", key)
+        logger.debug("[META][VAL]", value)
         kv[key] = value
         debug_stream(stream)
-        print("--" * 30)
+        logger.debug("--" * 30)
         return kv
 
     def parse_no_expire_time(stream, value_type):
@@ -227,8 +228,8 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
                 value = read_string(stream)
             case _:
                 raise NotImplementedError(value_type)
-        print("[NO EXPIRE][KEY]", key)
-        print("[NO EXPIRE][VAL]", value)
+        logger.debug("[NO EXPIRE][KEY]", key)
+        logger.debug("[NO EXPIRE][VAL]", value)
         kv[key] = {
             "_kind": get_primitive_type(value),
             "value": value,
@@ -236,7 +237,7 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
             "_ex": "EX",
         }
         debug_stream(stream)
-        print("--" * 30)
+        logger.debug("--" * 30)
         return kv
 
     def parse_expiretime(stream):
@@ -249,8 +250,8 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
                 value = read_string(stream)
             case _:
                 raise NotImplementedError(value_type)
-        print("[EXPIRE][KEY]", key)
-        print("[EXPIRE][VAL]", value)
+        logger.debug("[EXPIRE][KEY]", key)
+        logger.debug("[EXPIRE][VAL]", value)
         kv[key] = {
             "_kind": get_primitive_type(value),
             "value": value,
@@ -258,7 +259,7 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
             "_ex": "EX",
         }
         debug_stream(stream)
-        print("--" * 30)
+        logger.debug("--" * 30)
         return kv
 
     def parse_expiretime_ms(stream):
@@ -271,8 +272,8 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
                 value = read_string(stream)
             case _:
                 raise NotImplementedError(value_type)
-        print("[MS EXPIRE][KEY]", key)
-        print("[MS EXPIRE][VAL]", value)
+        logger.debug("[MS EXPIRE][KEY]", key)
+        logger.debug("[MS EXPIRE][VAL]", value)
         kv[key] = {
             "_kind": get_primitive_type(value),
             "value": value,
@@ -280,7 +281,7 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
             "_ex": "PX",
         }
         debug_stream(stream)
-        print("--" * 30)
+        logger.debug("--" * 30)
         return kv
 
     # =========================================================
@@ -299,7 +300,7 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
     # Header
     # ---------------------------------------------------------
     header = stream.read(9)
-    print("[HEADER]", header)
+    logger.debug("[HEADER]", header)
     metadata = {}
     dbs = {}
     current_db = 0
@@ -316,15 +317,15 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
         # AUX
         # -----------------------------------------------------
         if opcode_or_type == Opcode.AUX:
-            print("[OPCODE] AUX")
+            logger.debug("[OPCODE] AUX")
             metadata.update(parse_metadata(stream))
         # -----------------------------------------------------
         # SELECTDB
         # -----------------------------------------------------
         elif opcode_or_type == Opcode.SELECTDB:
-            print("[OPCODE] SELECTDB")
+            logger.debug("[OPCODE] SELECTDB")
             db_idx = read_length(stream)
-            print("[DB IDX]", db_idx)
+            logger.debug("[DB IDX]", db_idx)
             current_db = db_idx
             if current_db not in dbs:
                 dbs[current_db] = {}
@@ -332,11 +333,11 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
         # RESIZEDB
         # -----------------------------------------------------
         elif opcode_or_type == Opcode.RESIZEDB:
-            print("[OPCODE] RESIZEDB")
+            logger.debug("[OPCODE] RESIZEDB")
             ht_size = read_length(stream)
             exp_ht_size = read_length(stream)
-            print("[HT SIZE]", ht_size)
-            print("[EXP HT SIZE]", exp_ht_size)
+            logger.debug("[HT SIZE]", ht_size)
+            logger.debug("[EXP HT SIZE]", exp_ht_size)
         # -----------------------------------------------------
         # EXPIRETIME
         # -----------------------------------------------------
@@ -345,32 +346,31 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
             # $value-type                 # 1 byte flag indicating the type of value
             # $string-encoded-key         # The key, encoded as a redis string
             # $encoded-value              # The value, encoding depends on $value-type
-            print("[OPCODE] EXPIRETIME")
+            logger.debug("[OPCODE] EXPIRETIME")
             dbs[current_db].update(parse_expiretime(stream))
         elif opcode_or_type == Opcode.EXPIRETIMEMS:
             # FC $unsigned long           # "expiry time in ms", followed by 8 byte unsigned long
             # $value-type                 # 1 byte flag indicating the type of value
             # $string-encoded-key         # The key, encoded as a redis string
             # $encoded-value              # The value, encoding depends on $value-type
-            print("[OPCODE] EXPIRETIMEMS")
+            logger.debug("[OPCODE] EXPIRETIMEMS")
             dbs[current_db].update(parse_expiretime_ms(stream))
         # -----------------------------------------------------
         # EOF
         # -----------------------------------------------------
         elif opcode_or_type == Opcode.EOF:
-            print("[OPCODE] EOF")
+            logger.debug("[OPCODE] EOF")
             break
         else:
             # $value-type                 # key-value pair without expiry
             # $string-encoded-key
             # $encoded-value
-            print("[OPCODE] NO EXPIRE")
+            logger.debug("[OPCODE] NO EXPIRE")
             dbs[current_db].update(
                 parse_no_expire_time(stream, ValueType(opcode_or_type))
             )
-    print()
-    print("[FINAL METADATA]")
-    print(metadata)
-    print("[DATA]")
-    print(dbs)
+    logger.debug("[FINAL METADATA]")
+    logger.debug(metadata)
+    logger.debug("[DATA]")
+    logger.debug(dbs)
     return metadata, dbs

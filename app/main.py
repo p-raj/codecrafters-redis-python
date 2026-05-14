@@ -11,7 +11,7 @@ import math
 import uuid
 import io
 import types
-from typing import Callable
+from typing import Callable, Literal
 from loguru import logger
 from .resp import RespParser, RespEncoder, Error
 from .cmd import (
@@ -191,6 +191,10 @@ class ReplicationMeta:
 class ConfigMeta:
     db_directory: str
     db_filename: str
+    appendonly: Literal["yes", "no"] = "no"
+    appenddirname: Literal["appendonlydir"] = "appendonlydir"
+    appendfilename: Literal["appendonly.aof"] = "appendonly.aof"
+    appendfsync: Literal["everysec"] = "everysec"
 
 
 @dataclass
@@ -517,7 +521,7 @@ async def client_connected(
                     session.handler_callbacks(),
                     session.bytes_processed,
                 )
-
+                logger.debug("[RES] [ENCODE]: {}", response)
                 if not response:
                     continue
 
@@ -880,9 +884,19 @@ async def _handle_replication_command(command: bytes, msg, ctx: HandlerContext):
 async def _handle_config_command(command: bytes, msg, ctx: HandlerContext):
     # redis-cli CONFIG GET dir
     if command is Command.CONFIG:
-        if msg[1].upper() == b"GET" and msg[2].upper() == b"DIR":
-            resp = ["dir", ctx.meta.config.db_directory]
-            return RespEncoder().encode(resp)
+        print("[_handle_config_command] ", msg)
+        if msg[1].upper() == b"GET":
+            if msg[2].upper() == b"DIR":
+                if isinstance(ctx.meta.config.db_directory, Path):
+                    resp = ["dir", f"/{ctx.meta.config.db_directory.name}"]
+                else:
+                    resp = ["dir", ctx.meta.config.db_directory]
+                return RespEncoder().encode(resp)
+            else:
+                attr = msg[2].decode().lower()
+                if hasattr(ctx.meta.config, attr):
+                    resp = [attr, getattr(ctx.meta.config, attr)]
+                    return RespEncoder().encode(resp)
         # if msg[1].upper() == b"GET" and msg[2].upper() == b"DIR":
         # , ctx.meta.config.db_filename
 
