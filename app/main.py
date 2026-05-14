@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from argparse import ArgumentParser
 from copy import deepcopy
@@ -1108,12 +1109,48 @@ async def main() -> None:
         metavar="RDB",
         default="rdb.hex",
     )
+    # -- appendonly
+    parser.add_argument(
+        "--appendonly",
+        dest="appendonly",
+        help="DB Filename",
+        metavar="RDB",
+        default="no",
+    )
+    # -- appenddirname
+    parser.add_argument(
+        "--appenddirname",
+        dest="appenddirname",
+        help="DB Filename",
+        metavar="RDB",
+        default="appendonlydir",
+    )
+    # -- appendfilename
+    parser.add_argument(
+        "--appendfilename",
+        dest="appendfilename",
+        help="DB Filename",
+        metavar="RDB",
+        default="appendonly.aof",
+    )
+    # appendfsync
+    parser.add_argument(
+        "--appendfsync",
+        dest="appendfsync",
+        help="DB Filename",
+        metavar="RDB",
+        default="everysec",
+    )
     args = parser.parse_args()
     kv = {}
     meta = ServerMeta(
         config=ConfigMeta(
             db_directory=args.directory,
             db_filename=args.db_filename,
+            appendonly=args.appendonly,
+            appenddirname=args.appenddirname,
+            appendfilename=args.appendfilename,
+            appendfsync=args.appendfsync,
         ),
         replication=ReplicationMeta(
             id=uuid.uuid4().hex,
@@ -1125,6 +1162,7 @@ async def main() -> None:
             slave=SlaveReplication(replica_of=args.replica_of),
         ),
     )
+
     # read RDB
     try:
         metadata, dbs = await parse_rdb(args.directory, args.db_filename)
