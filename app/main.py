@@ -494,7 +494,7 @@ async def write_to_aof(meta, msg, data):
     try:
         spec = COMMANDS[command]
     except Exception as e:
-        logger.exception(e)
+        logger.info(e)
         return
     if spec.kind != CommandKind.WRITE:
         return
@@ -508,6 +508,31 @@ async def write_to_aof(meta, msg, data):
         )
         with open(file_path, "ab") as f:
             f.write(data)
+
+
+async def read_from_aof(meta):
+    pending_messages = []
+    config = meta.config
+    if config.appendonly == "yes":
+        folder = Path(config.db_directory) / config.appenddirname
+        manifest = folder / Path(f"{config.appendfilename}.manifest")
+
+        filenames = []
+        with open(manifest, "r") as f:
+            for line in f:
+                line = line.strip()
+                filenames.append(line.split(" ")[1])
+
+        print(filenames)
+        for file_name in filenames:
+            file_path = (
+                Path(config.db_directory) / config.appenddirname / Path(f"{file_name}")
+            )
+            with open(file_path, "rb") as f:
+                parser = RespParser()
+                parser.feed(f.read())
+                pending_messages.extend(parser.parse_all())
+    return pending_messages
 
 
 async def client_connected(
@@ -591,7 +616,7 @@ async def client_connected(
                         mp = RespParser()
                         mp.feed(msg_encoded)
                         meta.replication.master.master_repl_offset += mp.bsize
-                    await session.broadcast_to_slaves(data, 0)
+                    await session.broadcast_to_slaves(msg_encoded, 0)
 
                 if is_master:
                     logger.debug(
@@ -1092,12 +1117,17 @@ def setup_aof(config: ConfigMeta) -> ConfigMeta:
     return config
 
 
+async def async_noop(*args, **kwargs):
+    return None
+
+
 async def main() -> None:
     # logger
     logger.remove()
     logger.add(sys.stderr, level="INFO")
 
     connected_slaves = {}
+    server_id = uuid.uuid4().hex
 
     # slaves
     async def _ad_slave(client_id, r, w):
@@ -1244,7 +1274,7 @@ async def main() -> None:
             appendfsync=args.appendfsync,
         ),
         replication=ReplicationMeta(
-            id=uuid.uuid4().hex,
+            id=server_id,
             role=Role.MASTER if args.replica_of is None else Role.SLAVE,
             info=ReplicationInfo(host=_HOST_, port=args.port),
             master=MasterReplication(
@@ -1262,6 +1292,53 @@ async def main() -> None:
         ...
     # setup aof
     meta.config = setup_aof(meta.config)
+
+    # read from aof
+    pending_messages = await read_from_aof(meta)
+    for msg in pending_messages:
+        await _message_handler(
+            msg,
+            kv,
+            meta,
+            {},
+            server_id,
+            time.time(),
+            HandlerCallbacks(
+                snap=SnapshotCallbacks(
+                    init=async_noop,
+                    load=async_noop,
+                    compare=async_noop,
+                    update=async_noop,
+                    flush=async_noop,
+                    discard=async_noop,
+                ),
+                multi=TransactionCallbacks(
+                    init=async_noop,
+                    load=async_noop,
+                    iter=async_noop,
+                    update=async_noop,
+                    discard=async_noop,
+                ),
+                watch=WatchCallbacks(
+                    load=async_noop,
+                    update=async_noop,
+                    discard=async_noop,
+                ),
+                slave=SlaveCallbacks(
+                    add=async_noop,
+                    list=async_noop,
+                    broadcast=async_noop,
+                    update_bytes=async_noop,
+                ),
+                rdb=RdbCallbacks(
+                    send=async_noop,
+                ),
+                bytes=BytesCallbacks(
+                    update_connection=async_noop,
+                ),
+            ),
+            0,
+        )
 
     blpop_wait = dict()
     cc = partial(
