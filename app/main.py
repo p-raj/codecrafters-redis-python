@@ -1006,6 +1006,21 @@ async def slave_bootstrap(
 
 
 def setup_aof(config: ConfigMeta):
+    def _update_manifest(manifest: Path, aoffile: Path):
+        exists = False
+        seq = 0
+        with open(manifest, "a+") as file:
+            for line in file:
+                seq += 1
+                if f"file {aoffile.name}" in line:
+                    exists = True
+                    break
+        if not exists:
+            # file appendonly.aof.1.incr.aof seq 1 type i
+            template = f"file {aoffile.name} seq {seq} type i"
+            with open(file_path, "a") as file:
+                file.write(template)
+
     if config.appendonly == "no":
         return
     appenddirname = config.appenddirname
@@ -1016,6 +1031,14 @@ def setup_aof(config: ConfigMeta):
         print(f"{folder} Not Found")
         Path(folder).mkdir(parents=True, exist_ok=True)
 
+        manifest = folder / Path(f"{config.appendfilename}.manifest")
+        if manifest.exists():
+            print(f"{manifest} Found")
+            print("File exists!")
+        else:
+            print(f"{manifest} Not Found")
+            manifest.touch(exist_ok=True)
+
         file_path = folder / Path(f"{config.appendfilename}.1.incr.aof")
         if file_path.exists():
             print(f"{file_path} Found")
@@ -1023,6 +1046,9 @@ def setup_aof(config: ConfigMeta):
         else:
             print(f"{file_path} Not Found")
             file_path.touch(exist_ok=True)
+
+        # update manifest with the new file
+        _update_manifest(manifest, file_path)
 
 
 async def main() -> None:
