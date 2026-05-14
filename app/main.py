@@ -1016,8 +1016,20 @@ def setup_aof(config: ConfigMeta):
         print(f"{folder} Not Found")
         Path(folder).mkdir(parents=True, exist_ok=True)
 
+        file_path = folder / Path(f"{config.appendfilename}.1.incr.aof")
+        if file_path.exists():
+            print(f"{file_path} Found")
+            print("File exists!")
+        else:
+            print(f"{file_path} Not Found")
+            file_path.touch(exist_ok=True)
+
 
 async def main() -> None:
+    # logger
+    logger.remove()
+    logger.add(sys.stderr, level="INFO")
+
     connected_slaves = {}
 
     # slaves
