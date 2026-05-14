@@ -193,9 +193,9 @@ class ConfigMeta:
     db_directory: str
     db_filename: str
     appendonly: Literal["yes", "no"] = "no"
-    appenddirname: Literal["appendonlydir"] = "appendonlydir"
-    appendfilename: Literal["appendonly.aof"] = "appendonly.aof"
-    appendfsync: Literal["everysec"] = "everysec"
+    appenddirname: str = "appendonlydir"
+    appendfilename: str = "appendonly.aof"
+    appendfsync: Literal["everysec", "always"] = "everysec"
 
 
 @dataclass
@@ -368,6 +368,20 @@ class ClientSession:
 
 
 COMMANDS = {
+    # BLPOP = b"BLPOP"
+    # DISCARD = b"DISCARD"
+    # ECHO = b"ECHO"
+    # EXEC = b"EXEC"
+    # LLEN = b"LLEN"
+    # MULTI = b"MULTI"
+    # PING = b"PING"
+    # PSYNC = b"PSYNC"
+    # TYPE = b"TYPE"
+    # UNWATCH = b"UNWATCH"
+    # WAIT = b"WAIT"
+    # WATCH = b"WATCH"
+    # XRANGE = b"XRANGE"
+    # XREAD = b"XREAD"
     # Command.ECHO: () #inline # RO
     Command.SET: CommandSpec(CommandKind.WRITE, setk, lambda x: x[1], hint="simple"),
     Command.GET: CommandSpec(CommandKind.READ, getk, lambda x: x[1]),
@@ -475,6 +489,27 @@ async def is_broadcast_message(msg):
     return False
 
 
+async def write_to_aof(meta, msg, data):
+    command = parse_command(msg[0])
+    try:
+        spec = COMMANDS[command]
+    except Exception as e:
+        logger.exception(e)
+        return
+    if spec.kind != CommandKind.WRITE:
+        return
+    if meta.config.appendonly == "no":
+        return
+    if meta.config.appendfsync == "always":
+        file_path = (
+            Path(meta.config.db_directory)
+            / meta.config.appenddirname
+            / Path(f"{meta.config.appendfilename}.1.incr.aof")
+        )
+        with open(file_path, "ab") as f:
+            f.write(data)
+
+
 async def client_connected(
     kv: dict,
     meta: ServerMeta,
@@ -525,6 +560,8 @@ async def client_connected(
                 logger.debug("[RES] [ENCODE]: {}", response)
                 if not response:
                     continue
+
+                await write_to_aof(meta, msg, data)
 
                 if is_slave and connection_type is ConnectionType.REPLICATION:
                     command = parse_command(msg[0]) if isinstance(msg, list) else None
@@ -1005,7 +1042,7 @@ async def slave_bootstrap(
     )
 
 
-def setup_aof(config: ConfigMeta):
+def setup_aof(config: ConfigMeta) -> ConfigMeta:
     def _update_manifest(manifest: Path, aoffile: Path):
         exists = False
         seq = 1
@@ -1023,34 +1060,35 @@ def setup_aof(config: ConfigMeta):
             with open(manifest, "a") as file:
                 file.write(template)
 
-    if config.appendonly == "no":
-        return
-    appenddirname = config.appenddirname
-    folder = Path(config.db_directory) / appenddirname
-    if folder.is_dir():
-        print(f"{folder} Found")
-    else:
-        print(f"{folder} Not Found")
-        Path(folder).mkdir(parents=True, exist_ok=True)
-
-        manifest = folder / Path(f"{config.appendfilename}.manifest")
-        if manifest.exists():
-            print(f"{manifest} Found")
-            print("File exists!")
+    if config.appendonly == "yes":
+        appenddirname = config.appenddirname
+        folder = Path(config.db_directory) / appenddirname
+        if folder.is_dir():
+            print(f"{folder} Found")
         else:
-            print(f"{manifest} Not Found")
-            manifest.touch(exist_ok=True)
+            print(f"{folder} Not Found")
+            Path(folder).mkdir(parents=True, exist_ok=True)
 
-        file_path = folder / Path(f"{config.appendfilename}.1.incr.aof")
-        if file_path.exists():
-            print(f"{file_path} Found")
-            print("File exists!")
-        else:
-            print(f"{file_path} Not Found")
-            file_path.touch(exist_ok=True)
+            manifest = folder / Path(f"{config.appendfilename}.manifest")
+            if manifest.exists():
+                print(f"{manifest} Found")
+                print("File exists!")
+            else:
+                print(f"{manifest} Not Found")
+                manifest.touch(exist_ok=True)
 
-        # update manifest with the new file
-        _update_manifest(manifest, file_path)
+            file_path = folder / Path(f"{config.appendfilename}.1.incr.aof")
+            if file_path.exists():
+                print(f"{file_path} Found")
+                print("File exists!")
+            else:
+                print(f"{file_path} Not Found")
+                file_path.touch(exist_ok=True)
+
+            # update manifest with the new file
+            _update_manifest(manifest, file_path)
+
+    return config
 
 
 async def main() -> None:
@@ -1222,7 +1260,7 @@ async def main() -> None:
     except FileNotFoundError:
         ...
     # setup aof
-    setup_aof(meta.config)
+    meta.config = setup_aof(meta.config)
 
     blpop_wait = dict()
     cc = partial(
