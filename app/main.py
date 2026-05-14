@@ -71,12 +71,14 @@ class Command(bytes, Enum):
     XREAD = b"XREAD"
     CONFIG = b"CONFIG"
     KEYS = b"KEYS"
+    SUBSCRIBE = b"SUBSCRIBE"
 
 
 class CommandKind(Enum):
     READ = "r"
     WRITE = "w"
     INTERNAL = "i"
+    REPLICATION = "s"
 
 
 def parse_command(value: bytes) -> Command | None:
@@ -948,7 +950,6 @@ async def _handle_replication_command(command: bytes, msg, ctx: HandlerContext):
 async def _handle_config_command(command: bytes, msg, ctx: HandlerContext):
     # redis-cli CONFIG GET dir
     if command is Command.CONFIG:
-        print("[_handle_config_command] ", msg)
         if msg[1].upper() == b"GET":
             if msg[2].upper() == b"DIR":
                 if isinstance(ctx.meta.config.db_directory, Path):
@@ -963,6 +964,13 @@ async def _handle_config_command(command: bytes, msg, ctx: HandlerContext):
                     return RespEncoder().encode(resp)
         # if msg[1].upper() == b"GET" and msg[2].upper() == b"DIR":
         # , ctx.meta.config.db_filename
+
+
+async def _handle_subscribe_command(command: bytes, msg, ctx: HandlerContext):
+    if command is Command.SUBSCRIBE:
+        channel = msg[1]
+        resp = [Command.SUBSCRIBE.decode().lower(), channel.decode().lower(), 1]
+        return RespEncoder().encode(resp)
 
 
 async def _message_handler(
@@ -1018,6 +1026,9 @@ async def _message_handler(
     if command in {Command.CONFIG}:
         return await _handle_config_command(command, msg, ctx)
 
+    if command in {Command.SUBSCRIBE}:
+        return await _handle_subscribe_command(command, msg, ctx)
+
 
 async def slave_bootstrap(
     kv: dict,
@@ -1039,7 +1050,6 @@ async def slave_bootstrap(
     reader, writer = await asyncio.open_connection(master, int(port))
     for req_res in await get_slave_bootstrap_req_res(serving_port):
         req, res = req_res["req"], req_res["res"]
-        logger.debug("[SLAVE]: {} ->", req[0])
         writer.write(RespEncoder().encode(req))
         await writer.drain()
         payload = await reader.read(1024)
@@ -1073,7 +1083,6 @@ def setup_aof(config: ConfigMeta) -> ConfigMeta:
         exists = False
         seq = 1
         with open(manifest, "r") as file:
-            print(f"Open {manifest}")
             for line in file:
                 if f"file {aoffile.name}" in line:
                     exists = True
@@ -1082,33 +1091,21 @@ def setup_aof(config: ConfigMeta) -> ConfigMeta:
         if not exists:
             # file appendonly.aof.1.incr.aof seq 1 type i
             template = f"file {aoffile.name} seq {seq} type i"
-            print(f"Write {manifest} {template}")
             with open(manifest, "a") as file:
                 file.write(template)
 
     if config.appendonly == "yes":
         appenddirname = config.appenddirname
         folder = Path(config.db_directory) / appenddirname
-        if folder.is_dir():
-            print(f"{folder} Found")
-        else:
-            print(f"{folder} Not Found")
+        if not folder.is_dir():
             Path(folder).mkdir(parents=True, exist_ok=True)
 
             manifest = folder / Path(f"{config.appendfilename}.manifest")
-            if manifest.exists():
-                print(f"{manifest} Found")
-                print("File exists!")
-            else:
-                print(f"{manifest} Not Found")
+            if not manifest.exists():
                 manifest.touch(exist_ok=True)
 
             file_path = folder / Path(f"{config.appendfilename}.1.incr.aof")
-            if file_path.exists():
-                print(f"{file_path} Found")
-                print("File exists!")
-            else:
-                print(f"{file_path} Not Found")
+            if not file_path.exists():
                 file_path.touch(exist_ok=True)
 
             # update manifest with the new file
