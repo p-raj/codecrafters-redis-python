@@ -1005,6 +1005,18 @@ async def slave_bootstrap(
     )
 
 
+def setup_aof(config: ConfigMeta):
+    if config.appendonly == "no":
+        return
+    appenddirname = config.appenddirname
+    folder = Path(config.db_directory) / appenddirname
+    if folder.is_dir():
+        print(f"{folder} Found")
+    else:
+        print(f"{folder} Not Found")
+        Path(folder).mkdir(parents=True, exist_ok=True)
+
+
 async def main() -> None:
     connected_slaves = {}
 
@@ -1169,6 +1181,8 @@ async def main() -> None:
         kv = dbs[0].copy()
     except FileNotFoundError:
         ...
+    # setup aof
+    setup_aof(meta.config)
 
     blpop_wait = dict()
     cc = partial(
