@@ -1008,17 +1008,19 @@ async def slave_bootstrap(
 def setup_aof(config: ConfigMeta):
     def _update_manifest(manifest: Path, aoffile: Path):
         exists = False
-        seq = 0
-        with open(manifest, "a+") as file:
+        seq = 1
+        with open(manifest, "r") as file:
+            print(f"Open {manifest}")
             for line in file:
-                seq += 1
                 if f"file {aoffile.name}" in line:
                     exists = True
                     break
+                seq += 1
         if not exists:
             # file appendonly.aof.1.incr.aof seq 1 type i
             template = f"file {aoffile.name} seq {seq} type i"
-            with open(file_path, "a") as file:
+            print(f"Write {manifest} {template}")
+            with open(manifest, "a") as file:
                 file.write(template)
 
     if config.appendonly == "no":
