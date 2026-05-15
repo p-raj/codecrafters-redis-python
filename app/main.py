@@ -1050,6 +1050,12 @@ async def _handle_subscribe_command(command: bytes, msg, ctx: HandlerContext):
         count = await ctx.callbacks.channel.count()
         resp = [Command.SUBSCRIBE.decode().lower(), channel.decode().lower(), count]
         return RespEncoder().encode(resp)
+    if command is Command.UNSUBSCRIBE:
+        channel = msg[1]
+        await ctx.callbacks.channel.unsubscribe(channel)
+        count = await ctx.callbacks.channel.count()
+        resp = [Command.UNSUBSCRIBE.decode().lower(), channel.decode().lower(), count]
+        return RespEncoder().encode(resp)
 
 
 async def _handle_publish_command(command: bytes, msg, ctx: HandlerContext):
@@ -1123,7 +1129,7 @@ async def _message_handler(
     if command in {Command.CONFIG}:
         return await _handle_config_command(command, msg, ctx)
 
-    if command in {Command.SUBSCRIBE}:
+    if command in {Command.SUBSCRIBE, Command.UNSUBSCRIBE}:
         return await _handle_subscribe_command(command, msg, ctx)
 
     if command in {Command.PUBLISH}:
@@ -1313,7 +1319,8 @@ async def main() -> None:
         nonlocal subscribed_channels
         if channel not in subscribed_channels["channels"]:
             return
-        subscribed_channels["channels"].pop(client_id, None)
+        subscribed_channels["channels"][channel].remove(client_id)
+        subscribed_channels["clients"].pop(client_id, None)
 
     async def _publish(channel, message):
         nonlocal subscribed_channels
