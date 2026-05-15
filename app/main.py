@@ -1052,6 +1052,8 @@ async def _message_handler(
         if command not in SUBSCRIBE_MODE_COMMANDS:
             e = f"ERR Can't execute '{command.decode().lower()}': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context"
             return RespEncoder().encode(Error(message=e))
+        if command is Command.PING:
+            return RespEncoder().encode(["pong", ""])
 
     if await _check_if_in_txn(callbacks) or _is_transaction_command(command):
         resp = await _handle_transaction_command(command, msg, ctx)
