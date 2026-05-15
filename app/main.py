@@ -147,6 +147,14 @@ class BytesCallbacks:
 
 
 @dataclass(frozen=True)
+class ChannelCallbacks:
+    subscribe: Callable
+    unsubscribe: Callable
+    list: Callable
+    count: Callable
+
+
+@dataclass(frozen=True)
 class HandlerCallbacks:
     snap: SnapshotCallbacks
     multi: TransactionCallbacks
@@ -154,6 +162,7 @@ class HandlerCallbacks:
     slave: SlaveCallbacks
     rdb: RdbCallbacks
     bytes: BytesCallbacks
+    channel: ChannelCallbacks
 
 
 @dataclass
@@ -251,6 +260,7 @@ class ClientSession:
         self.snapshot = {}
         self.client_id = uuid.uuid4().hex
         self.bytes_processed = 0
+        self.channels = set()
 
     async def load_snapshot(self) -> dict:
         return self.snapshot
@@ -334,6 +344,19 @@ class ClientSession:
     async def update_connection_bytes_processed(self, val):
         self.bytes_processed = val
 
+    # channels and subscription
+    async def add_channel(self, channel):
+        self.channels.add(channel)
+
+    async def rm_channel(self, channel):
+        self.channels.remove(channel)
+
+    async def list_channel(self):
+        return self.channels
+
+    async def count_channel(self):
+        return len(self.channels)
+
     def handler_callbacks(self) -> HandlerCallbacks:
         return HandlerCallbacks(
             snap=SnapshotCallbacks(
@@ -365,6 +388,12 @@ class ClientSession:
             rdb=RdbCallbacks(send=self.send_rdb),
             bytes=BytesCallbacks(
                 update_connection=self.update_connection_bytes_processed
+            ),
+            channel=ChannelCallbacks(
+                subscribe=self.add_channel,
+                unsubscribe=self.rm_channel,
+                list=self.list_channel,
+                count=self.count_channel,
             ),
         )
 
@@ -472,7 +501,6 @@ async def is_bootstrap_sequence(msg):
         and (msg[0].upper() in map(lambda x: x[0].upper(), msg_seq))
         and (msg[1] and msg[1].upper() in map(lambda x: x[1].upper(), msg_seq))
     ):
-        logger.debug("is_bootstrap_sequence {}", msg)
         return True
     return False
 
@@ -969,7 +997,9 @@ async def _handle_config_command(command: bytes, msg, ctx: HandlerContext):
 async def _handle_subscribe_command(command: bytes, msg, ctx: HandlerContext):
     if command is Command.SUBSCRIBE:
         channel = msg[1]
-        resp = [Command.SUBSCRIBE.decode().lower(), channel.decode().lower(), 1]
+        await ctx.callbacks.channel.subscribe(channel)
+        count = await ctx.callbacks.channel.count()
+        resp = [Command.SUBSCRIBE.decode().lower(), channel.decode().lower(), count]
         return RespEncoder().encode(resp)
 
 
@@ -1332,6 +1362,12 @@ async def main() -> None:
                 ),
                 bytes=BytesCallbacks(
                     update_connection=async_noop,
+                ),
+                channel=ChannelCallbacks(
+                    subscribe=async_noop,
+                    unsubscribe=async_noop,
+                    list=async_noop,
+                    count=async_noop,
                 ),
             ),
             0,
