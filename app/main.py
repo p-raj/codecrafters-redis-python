@@ -1317,9 +1317,25 @@ async def main() -> None:
 
     async def _publish(channel, message):
         nonlocal subscribed_channels
+        count = 0
         if channel not in subscribed_channels["channels"]:
-            return 0
-        return len(subscribed_channels["channels"][channel])
+            return count
+
+        for client_id in subscribed_channels["channels"][channel]:
+            r, w = subscribed_channels["clients"][client_id]
+            logger.debug(
+                "[_publish] client_id={} channel={} message={}",
+                client_id,
+                channel,
+                message,
+            )
+            try:
+                w.write(RespEncoder().encode(["message", channel, message]))
+                await w.drain()
+                count += 1
+            except Exception as e:  # noqa
+                logger.exception(e)
+        return count
 
     server_channel_callbacks = ServerChannelCallbacks(
         subscribe=_subscribe,
