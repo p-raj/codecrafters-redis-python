@@ -72,6 +72,11 @@ class Command(bytes, Enum):
     CONFIG = b"CONFIG"
     KEYS = b"KEYS"
     SUBSCRIBE = b"SUBSCRIBE"
+    UNSUBSCRIBE = b"UNSUBSCRIBE"
+    PSUBSCRIBE = b"UNSUBSCRIBE"
+    PUNSUBSCRIBE = b"UNSUBSCRIBE"
+    QUIT = b"QUIT"
+    RESET = b"RESET"
 
 
 class CommandKind(Enum):
@@ -473,6 +478,16 @@ SLAVE_RESPONDS_TO = {Command.REPLCONF, Command.GET, Command.INFO}
 
 REPL_CONF_STAR_SIZE = 37
 
+SUBSCRIBE_MODE_COMMANDS = {
+    Command.SUBSCRIBE,
+    Command.UNSUBSCRIBE,
+    Command.PSUBSCRIBE,
+    Command.PUNSUBSCRIBE,
+    Command.PING,
+    Command.QUIT,
+    Command.RESET,
+}
+
 
 async def get_slave_bootstrap_req_res(serving_port: int):
     return [
@@ -553,7 +568,6 @@ async def read_from_aof(meta):
                 line = line.strip()
                 filenames.append(line.split(" ")[1])
 
-        print(filenames)
         for file_name in filenames:
             file_path = (
                 Path(config.db_directory) / config.appenddirname / Path(f"{file_name}")
@@ -666,6 +680,10 @@ async def _run_command(spec: CommandSpec, msg, kv: dict, now: float):
     if inspect.iscoroutinefunction(spec.fn):
         return await spec.fn(msg, kv, now)
     return spec.fn(msg, kv, now)
+
+
+async def _check_if_in_subscribe(callbacks: HandlerCallbacks):
+    return bool(await callbacks.channel.count())
 
 
 async def _check_if_in_txn(callbacks: HandlerCallbacks):
@@ -1030,10 +1048,17 @@ async def _message_handler(
         bl_xread_wait={},
     )
 
+    if await _check_if_in_subscribe(callbacks):
+        if command not in SUBSCRIBE_MODE_COMMANDS:
+            e = f"ERR Can't execute '{command.decode().lower()}': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context"
+            return RespEncoder().encode(Error(message=e))
+
     if await _check_if_in_txn(callbacks) or _is_transaction_command(command):
-        response = await _handle_transaction_command(command, msg, ctx)
-        if response is not None:
-            return response
+        resp = await _handle_transaction_command(command, msg, ctx)
+        # Note: this goes to {Command.WATCH, Command.UNWATCH}
+        # hanlder next if the resp is None
+        if resp:
+            return resp
 
     if command in {Command.WATCH, Command.UNWATCH}:
         return await _handle_watch_command(command, msg, ctx)
