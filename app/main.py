@@ -77,6 +77,7 @@ class Command(bytes, Enum):
     PUNSUBSCRIBE = b"UNSUBSCRIBE"
     QUIT = b"QUIT"
     RESET = b"RESET"
+    PUBLISH = b"PUBLISH"
 
 
 class CommandKind(Enum):
@@ -157,6 +158,14 @@ class ChannelCallbacks:
     unsubscribe: Callable
     list: Callable
     count: Callable
+    publish: Callable
+
+
+@dataclass(frozen=True)
+class ServerChannelCallbacks:
+    subscribe: Callable
+    unsubscribe: Callable
+    publish: Callable
 
 
 @dataclass(frozen=True)
@@ -168,6 +177,12 @@ class HandlerCallbacks:
     rdb: RdbCallbacks
     bytes: BytesCallbacks
     channel: ChannelCallbacks
+
+
+@dataclass(frozen=True)
+class ServerCallbacks:
+    slave: SlaveCallbacks
+    channel: ServerChannelCallbacks
 
 
 @dataclass
@@ -249,14 +264,15 @@ class ClientSession:
         self,
         kv: dict,
         meta: ServerMeta,
-        slave_callbacks: SlaveCallbacks,
+        server_callbacks: ServerCallbacks,
         connection_type: ConnectionType,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ):
         self.kv = kv
         self.meta = meta
-        self.slave_callbacks = slave_callbacks
+        self.server_callbacks = server_callbacks
+        self.slave_callbacks = self.server_callbacks.slave
         self.connection_type = connection_type
         self.reader = reader
         self.writer = writer
@@ -352,15 +368,22 @@ class ClientSession:
     # channels and subscription
     async def add_channel(self, channel):
         self.channels.add(channel)
+        await self.server_callbacks.channel.subscribe(
+            self.client_id, channel, self.reader, self.writer
+        )
 
     async def rm_channel(self, channel):
         self.channels.remove(channel)
+        await self.server_callbacks.channel.unsubscribe(self.client_id, channel)
 
     async def list_channel(self):
         return self.channels
 
     async def count_channel(self):
         return len(self.channels)
+
+    async def publish_to_channel(self, channel, message):
+        return await self.server_callbacks.channel.publish(channel, message)
 
     def handler_callbacks(self) -> HandlerCallbacks:
         return HandlerCallbacks(
@@ -399,6 +422,7 @@ class ClientSession:
                 unsubscribe=self.rm_channel,
                 list=self.list_channel,
                 count=self.count_channel,
+                publish=self.publish_to_channel,
             ),
         )
 
@@ -583,14 +607,21 @@ async def client_connected(
     kv: dict,
     meta: ServerMeta,
     blpop_wait: dict,
-    slave_callbacks: SlaveCallbacks,
+    server_callbacks: ServerCallbacks,
     pending_messages: list,
     connection_type: ConnectionType,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
     logger.info("Starting connection_type='{}' Connection", connection_type.value)
-    session = ClientSession(kv, meta, slave_callbacks, connection_type, reader, writer)
+    session = ClientSession(
+        kv,
+        meta,
+        server_callbacks,
+        connection_type,
+        reader,
+        writer,
+    )
     role = meta.replication.role
     is_master = role is Role.MASTER
     is_slave = role is Role.SLAVE
@@ -1021,6 +1052,14 @@ async def _handle_subscribe_command(command: bytes, msg, ctx: HandlerContext):
         return RespEncoder().encode(resp)
 
 
+async def _handle_publish_command(command: bytes, msg, ctx: HandlerContext):
+    if command is Command.PUBLISH:
+        channel = msg[1]
+        contents = msg[2]
+        count = await ctx.callbacks.channel.publish(channel, contents)
+        return RespEncoder().encode(count)
+
+
 async def _message_handler(
     msg,
     kv: dict,
@@ -1052,6 +1091,7 @@ async def _message_handler(
         if command not in SUBSCRIBE_MODE_COMMANDS:
             e = f"ERR Can't execute '{command.decode().lower()}': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context"
             return RespEncoder().encode(Error(message=e))
+        # Subscribe mode handling
         if command is Command.PING:
             return RespEncoder().encode(["pong", ""])
 
@@ -1086,12 +1126,12 @@ async def _message_handler(
     if command in {Command.SUBSCRIBE}:
         return await _handle_subscribe_command(command, msg, ctx)
 
+    if command in {Command.PUBLISH}:
+        return await _handle_publish_command(command, msg, ctx)
+
 
 async def slave_bootstrap(
-    kv: dict,
-    meta: ServerMeta,
-    blpop_wait: dict,
-    slave_callbacks: SlaveCallbacks,
+    kv: dict, meta: ServerMeta, blpop_wait: dict, server_callbacks: ServerCallbacks
 ):
 
     if meta.replication.role is not Role.SLAVE:
@@ -1127,7 +1167,7 @@ async def slave_bootstrap(
         kv,
         meta,
         blpop_wait,
-        slave_callbacks,
+        server_callbacks,
         pending_messages,
         ConnectionType.REPLICATION,
         reader,
@@ -1183,7 +1223,9 @@ async def main() -> None:
     connected_slaves = {}
     server_id = uuid.uuid4().hex
 
+    # #########################
     # slaves
+    # #########################
     async def _ad_slave(client_id, r, w):
         nonlocal connected_slaves
         logger.debug("[_ad_slave] {}", client_id)
@@ -1249,7 +1291,45 @@ async def main() -> None:
         broadcast=_broadcast_to_slaves,
         update_bytes=_update_slave_bytes_proc,
     )
-    # ----------------
+    # #########################
+    # Channels
+    # #########################
+    subscribed_channels = {
+        "channels": {},
+        "clients": {},
+    }
+
+    async def _subscribe(client_id, channel, r, w):
+        nonlocal subscribed_channels
+        if channel not in subscribed_channels["channels"]:
+            subscribed_channels["channels"][channel] = set()
+        subscribed_channels["channels"][channel].add((client_id))
+
+        if client_id not in subscribed_channels["clients"]:
+            subscribed_channels["clients"][client_id] = ()
+        subscribed_channels["clients"][client_id] = (r, w)
+
+    async def _unsubscribe(client_id, channel):
+        nonlocal subscribed_channels
+        if channel not in subscribed_channels["channels"]:
+            return
+        subscribed_channels["channels"].pop(client_id, None)
+
+    async def _publish(channel, message):
+        nonlocal subscribed_channels
+        if channel not in subscribed_channels["channels"]:
+            return 0
+        return len(subscribed_channels["channels"][channel])
+
+    server_channel_callbacks = ServerChannelCallbacks(
+        subscribe=_subscribe,
+        unsubscribe=_unsubscribe,
+        publish=_publish,
+    )
+
+    # #########################
+    # Args
+    # #########################
     _HOST_ = "localhost"
     parser = ArgumentParser()
     parser.add_argument(
@@ -1395,6 +1475,7 @@ async def main() -> None:
                     unsubscribe=async_noop,
                     list=async_noop,
                     count=async_noop,
+                    publish=async_noop,
                 ),
             ),
             0,
@@ -1406,7 +1487,10 @@ async def main() -> None:
         kv,
         meta,
         blpop_wait,
-        slave_callbacks,
+        ServerCallbacks(
+            slave=slave_callbacks,
+            channel=server_channel_callbacks,
+        ),
         [],
         ConnectionType.CLIENT,
     )
@@ -1420,7 +1504,17 @@ async def main() -> None:
     async with server:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(server.serve_forever())
-            tg.create_task(slave_bootstrap(kv, meta, blpop_wait, slave_callbacks))
+            tg.create_task(
+                slave_bootstrap(
+                    kv,
+                    meta,
+                    blpop_wait,
+                    ServerCallbacks(
+                        slave=slave_callbacks,
+                        channel=server_channel_callbacks,
+                    ),
+                )
+            )
 
         await _close_slaves()
 
