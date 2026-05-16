@@ -79,11 +79,11 @@ async def zcard(msg: bytes, kv: dict, *args, **kwargs):
 async def zscore(msg: bytes, kv: dict, *args, **kwargs):
     key = msg[1]
     if key not in kv:
-        return {key: None}, 0
+        return {key: None}, None
 
     value = msg[2]
     sv_ = kv[key]["_value"]
     for sv in sv_:
         if sv[1] == value:
-            return sv[0]
-    return None
+            return {key: kv[key]}, sv[0]
+    return {key: None}, None
