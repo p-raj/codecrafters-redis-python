@@ -35,7 +35,7 @@ async def zrank(msg: bytes, kv: dict, *args, **kwargs):
     sv_ = kv[key]["_value"]
     if not kv[key]["_sorted"]:
         sv_.sort()
-        kv[key]["_value"]
+        kv[key]["_value"] = sv_
         kv[key]["_sorted"] = True
     rank = 0
     while rank < len(sv_) and sv_[rank][1] != value:
@@ -52,13 +52,12 @@ async def zrange(msg: bytes, kv: dict, *args, **kwargs):
     sv_ = kv[key]["_value"]
     if not kv[key]["_sorted"]:
         sv_.sort()
-        kv[key]["_value"]
+        kv[key]["_value"] = sv_
         kv[key]["_sorted"] = True
 
     srank, erank = int(msg[2].decode()), int(msg[3].decode())
     resp = []
     for idx, val in enumerate(sv_):
-        print(idx, srank <= idx, idx <= erank, srank, erank)
         if srank <= idx and idx <= erank:
             resp.append(val[1])
     return {key: kv[key]}, resp
