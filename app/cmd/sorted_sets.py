@@ -17,8 +17,14 @@ async def zadd(msg: bytes, kv: dict, *args, **kwargs):
     if value not in kv[key]["value"]:
         kv[key]["value"].add(value)
         new_keys += 1
+
+    if not new_keys:
+        for idx, val in enumerate(kv[key]["_value"]):
+            if val[1] == value:
+                kv[key]["_value"][idx] = sv
+    else:
         kv[key]["_value"].append(sv)
-        kv[key]["_sorted"] = False
+    kv[key]["_sorted"] = False
 
     return {key: kv[key]}, new_keys
 
