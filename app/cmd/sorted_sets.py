@@ -56,6 +56,11 @@ async def zrange(msg: bytes, kv: dict, *args, **kwargs):
         kv[key]["_sorted"] = True
 
     srank, erank = int(msg[2].decode()), int(msg[3].decode())
+    len_ = len(sv_)
+    if srank < 0:
+        srank += len_
+    if erank < 0:
+        erank += len_
     resp = []
     for idx, val in enumerate(sv_):
         if srank <= idx and idx <= erank:
