@@ -484,9 +484,7 @@ COMMANDS = {
     Command.ZRANK: CommandSpec(CommandKind.READ, zrank, lambda x: x[1], hint="nil"),
     Command.ZRANGE: CommandSpec(CommandKind.READ, zrange, lambda x: x[1]),
     Command.ZCARD: CommandSpec(CommandKind.READ, zcard, lambda x: x[1]),
-    Command.ZSCORE: CommandSpec(
-        CommandKind.READ, zscore, lambda x: x[1], hint="simple"
-    ),
+    Command.ZSCORE: CommandSpec(CommandKind.READ, zscore, lambda x: x[1]),
 }
 
 MAP_CALL_FN = {
