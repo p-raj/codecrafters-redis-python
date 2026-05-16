@@ -1,10 +1,7 @@
-import asyncio
 from app.utils.literal_eval import get_primitive_type, get_primitive_val, to_bytes
 
 
 async def incr(msg: bytes, kv: dict, *args, **kwargs):
-    lock = asyncio.Lock()
-    await lock.acquire()
     try:
         key = msg[1]
         if key not in kv:
@@ -23,5 +20,3 @@ async def incr(msg: bytes, kv: dict, *args, **kwargs):
         return {key: kv[key]}, get_primitive_val(kv[key]["value"])
     except TypeError:
         raise TypeError("ERR value is not an integer or out of range")
-    finally:
-        lock.release()

@@ -28,6 +28,7 @@ from .cmd import (
     incr,
     multi,
     keys,
+    zadd,
 )
 from .rdb import read_rdb, hex_to_bin, parse_rdb
 
@@ -78,6 +79,8 @@ class Command(bytes, Enum):
     QUIT = b"QUIT"
     RESET = b"RESET"
     PUBLISH = b"PUBLISH"
+    # Sorted Sets
+    ZADD = b"ZADD"
 
 
 class CommandKind(Enum):
@@ -469,6 +472,7 @@ COMMANDS = {
         CommandKind.READ, lambda: ().throw(NotImplementedError), lambda x: x[1]
     ),
     Command.KEYS: CommandSpec(CommandKind.READ, keys, lambda x: x[1]),
+    Command.ZADD: CommandSpec(CommandKind.WRITE, zadd, lambda x: x[1], hint="simple"),
 }
 
 MAP_CALL_FN = {
@@ -495,6 +499,7 @@ REGISTERED_DISPATCH_COMMANDS = {
     Command.LPOP,
     Command.INCR,
     Command.KEYS,
+    Command.ZADD,
 }
 
 

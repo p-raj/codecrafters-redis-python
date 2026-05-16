@@ -11,3 +11,4 @@ from .xread import xread
 from .incr import incr
 from .multi import multi
 from .keys import keys
+from .sorted_sets import zadd
