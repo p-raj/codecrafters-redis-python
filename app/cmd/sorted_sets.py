@@ -33,6 +33,6 @@ async def zrank(msg: bytes, kv: dict, *args, **kwargs):
     sv_ = kv[key]["_value"]
     sv_.sort()
     rank = 0
-    while rank < len(sv_) and sv_[1] != value:
+    while rank < len(sv_) and sv_[rank][1] != value:
         rank += 1
-    return {key: kv[key]}, rank - 1
+    return {key: kv[key]}, rank
