@@ -6,6 +6,7 @@ async def zadd(msg: bytes, kv: dict, *args, **kwargs):
             "_kind": "sorted_sets",
             "value": set(),
             "_value": list(),
+            "_sorted": False,
         }
 
     score = msg[2]
@@ -17,6 +18,7 @@ async def zadd(msg: bytes, kv: dict, *args, **kwargs):
         kv[key]["value"].add(value)
         new_keys += 1
         kv[key]["_value"].append(sv)
+        kv[key]["_sorted"] = False
 
     return {key: kv[key]}, new_keys
 
@@ -31,8 +33,32 @@ async def zrank(msg: bytes, kv: dict, *args, **kwargs):
         return {key: None}, None
 
     sv_ = kv[key]["_value"]
-    sv_.sort()
+    if not kv[key]["_sorted"]:
+        sv_.sort()
+        kv[key]["_value"]
+        kv[key]["_sorted"] = True
     rank = 0
     while rank < len(sv_) and sv_[rank][1] != value:
         rank += 1
     return {key: kv[key]}, rank
+
+
+async def zrange(msg: bytes, kv: dict, *args, **kwargs):
+    key = msg[1]
+    if key not in kv:
+        return {key: None}, []
+
+    # dupe
+    sv_ = kv[key]["_value"]
+    if not kv[key]["_sorted"]:
+        sv_.sort()
+        kv[key]["_value"]
+        kv[key]["_sorted"] = True
+
+    srank, erank = int(msg[2].decode()), int(msg[3].decode())
+    resp = []
+    for idx, val in enumerate(sv_):
+        print(idx, srank <= idx, idx <= erank, srank, erank)
+        if srank <= idx and idx <= erank:
+            resp.append(val[1])
+    return {key: kv[key]}, resp
