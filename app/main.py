@@ -31,6 +31,7 @@ from .cmd import (
     zadd,
     zrank,
     zrange,
+    zcard,
 )
 from .rdb import read_rdb, hex_to_bin, parse_rdb
 
@@ -85,6 +86,7 @@ class Command(bytes, Enum):
     ZADD = b"ZADD"
     ZRANK = b"ZRANK"
     ZRANGE = b"ZRANGE"
+    ZCARD = b"ZCARD"
 
 
 class CommandKind(Enum):
@@ -479,6 +481,7 @@ COMMANDS = {
     Command.ZADD: CommandSpec(CommandKind.WRITE, zadd, lambda x: x[1], hint="simple"),
     Command.ZRANK: CommandSpec(CommandKind.READ, zrank, lambda x: x[1], hint="nil"),
     Command.ZRANGE: CommandSpec(CommandKind.READ, zrange, lambda x: x[1]),
+    Command.ZCARD: CommandSpec(CommandKind.READ, zcard, lambda x: x[1]),
 }
 
 MAP_CALL_FN = {
@@ -508,6 +511,7 @@ REGISTERED_DISPATCH_COMMANDS = {
     Command.ZADD,
     Command.ZRANK,
     Command.ZRANGE,
+    Command.ZCARD,
 }
 
 

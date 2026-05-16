@@ -66,3 +66,11 @@ async def zrange(msg: bytes, kv: dict, *args, **kwargs):
         if srank <= idx and idx <= erank:
             resp.append(val[1])
     return {key: kv[key]}, resp
+
+
+async def zcard(msg: bytes, kv: dict, *args, **kwargs):
+    key = msg[1]
+    if key not in kv:
+        return {key: None}, 0
+
+    return {key: kv[key]}, len(kv[key]["value"])
