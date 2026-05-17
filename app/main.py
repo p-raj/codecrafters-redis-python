@@ -1240,16 +1240,12 @@ async def _message_handler(
         bl_xread_wait={},
     )
 
-    print(
-        not is_aof
-        and (command in {Command.AUTH} or not await callbacks.auth.has_auth())
-    )
-    print(kv)
-    if not is_aof and command in {Command.AUTH} or not await callbacks.auth.has_auth():
-        if command in {Command.AUTH}:
+    if not is_aof:
+        if command is Command.AUTH:
             return await _handle_auth_command(command, msg, ctx)
 
-        return RespEncoder().encode(Error("NOAUTH Authentication required."))
+        if await callbacks.auth.needs_auth() and not await callbacks.auth.has_auth():
+            return RespEncoder().encode(Error("NOAUTH Authentication required."))
 
     if await _check_if_in_subscribe(callbacks):
         if command not in SUBSCRIBE_MODE_COMMANDS:
@@ -1681,7 +1677,7 @@ async def main() -> None:
                 ),
             ),
             0,
-            True,
+            is_aof=True,
         )
 
     blpop_wait = dict()
