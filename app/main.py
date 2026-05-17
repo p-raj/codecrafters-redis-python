@@ -1621,6 +1621,7 @@ async def main() -> None:
     # read from aof
     pending_messages = await read_from_aof(meta)
     for msg in pending_messages:
+        print(msg)
         await _message_handler(
             msg,
             kv,
