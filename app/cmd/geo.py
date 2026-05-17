@@ -42,8 +42,8 @@ async def geoadd(msg: bytes, kv: dict, *args, **kwargs):
             "_sorted": False,
         }
 
-    lat = msg[2]
-    lon = msg[3]
+    lon = msg[2]
+    lat = msg[3]
     plc = msg[4]
 
     if not _valid_lat(lat) or not _valid_lon(lon):
