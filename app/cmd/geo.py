@@ -1,14 +1,12 @@
-from .sorted_sets import zadd
+from .sorted_sets import zadd, zscore
 
 from typing import Final
 
 
-MIN_LAT: Final = -85.05112878
-MAX_LAT: Final = 85.05112878
-
-MIN_LON: Final = -180.0
-MAX_LON: Final = 180.0
-
+MIN_LATITUDE: Final = -85.05112878
+MAX_LATITUDE: Final = 85.05112878
+MIN_LONGITUDE: Final = -180
+MAX_LONGITUDE: Final = 180
 
 def _parse_float(value: bytes) -> float | None:
     try:
@@ -23,7 +21,7 @@ def _valid_lat(lat: bytes) -> bool:
     if value is None:
         return False
 
-    return MIN_LAT <= value <= MAX_LAT
+    return MIN_LATITUDE <= value <= MAX_LATITUDE
 
 
 def _valid_lon(lon: bytes) -> bool:
@@ -32,7 +30,7 @@ def _valid_lon(lon: bytes) -> bool:
     if value is None:
         return False
 
-    return MIN_LON <= value <= MAX_LON
+    return MIN_LONGITUDE <= value <= MAX_LONGITUDE
 
 async def geoadd(msg: bytes, kv: dict, *args, **kwargs):
     # GEOADD places -0.0884948 51.506479 "London"
@@ -58,8 +56,26 @@ async def geoadd(msg: bytes, kv: dict, *args, **kwargs):
     zmsg = [msg[0], msg[1], score, plc]
     return await zadd(zmsg, kv)
 
+async def geopos(msg: bytes, kv: dict, *args, **kwargs):
+    res = []
+    key = msg[1]
+    if key not in kv:
+        for plc in msg[2:]:
+            res.append([])
+        return {}, res
 
-# utils
+    for plc in msg[2:]:
+        _, pos = await zscore([msg[0], msg[1], plc], kv)
+        if pos is None:
+            res.append([])
+        else:
+            lat, lon = decode(int(pos.decode()))
+            res.append([lat, lon])
+    return {}, res
+
+###########################################################
+## UTILS
+###########################################################
 MIN_LATITUDE = -85.05112878
 MAX_LATITUDE = 85.05112878
 MIN_LONGITUDE = -180

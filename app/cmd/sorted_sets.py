@@ -113,10 +113,11 @@ async def zrem(msg: bytes, kv: dict, *args, **kwargs):
     set_.remove(value)
     list_ = kv[key]["_value"]
     list_.pop(r)
-    kv[key] = {
-        "_kind": "sorted_sets",
-        "value": set_,
-        "_value": list_,
-        "_sorted": False,
-    }
+    kv[key].update(
+        {
+            "value": set_,
+            "_value": list_,
+            "_sorted": False,
+        }
+    )
     return {key: kv[key]}, 1

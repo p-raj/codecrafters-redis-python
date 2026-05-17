@@ -35,6 +35,7 @@ from .cmd import (
     zscore,
     zrem,
     geoadd,
+    geopos,
 )
 from .rdb import read_rdb, hex_to_bin, parse_rdb
 
@@ -94,6 +95,7 @@ class Command(bytes, Enum):
     ZREM = b"ZREM"
     # Geo
     GEOADD = b"GEOADD"
+    GEOPOS = b"GEOPOS"
 
 
 class CommandKind(Enum):
@@ -492,6 +494,9 @@ COMMANDS = {
     Command.ZSCORE: CommandSpec(CommandKind.READ, zscore, lambda x: x[1]),
     Command.ZREM: CommandSpec(CommandKind.WRITE, zrem, lambda x: x[1]),
     Command.GEOADD: CommandSpec(CommandKind.WRITE, geoadd, lambda x: x[1]),
+    Command.GEOPOS: CommandSpec(
+        CommandKind.READ, lambda: ().throw(NotImplementedError), lambda x: x[1]
+    ),
 }
 
 MAP_CALL_FN = {
@@ -1096,6 +1101,20 @@ async def _handle_publish_command(command: bytes, msg, ctx: HandlerContext):
         return RespEncoder().encode(count)
 
 
+async def _handle_geo_command(command: bytes, msg, ctx: HandlerContext):
+    # Command.GEOPOS,
+    if command is Command.GEOPOS:
+        responses = []
+        _, res = await geopos(msg, ctx.kv, ctx.now)
+        print(res)
+        for r in res:
+            if len(r) == 2:
+                responses.append(([str(r[0]), str(r[1])], None))
+            else:
+                responses.append((r, "nil"))
+    return RespEncoder().encode(responses, multi_hints=True)
+
+
 async def _message_handler(
     msg,
     kv: dict,
@@ -1167,6 +1186,9 @@ async def _message_handler(
 
     if command in {Command.PUBLISH}:
         return await _handle_publish_command(command, msg, ctx)
+
+    if command in {Command.GEOPOS}:
+        return await _handle_geo_command(command, msg, ctx)
 
 
 async def slave_bootstrap(
