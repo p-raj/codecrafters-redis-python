@@ -41,6 +41,7 @@ async def geoadd(msg: bytes, kv: dict, *args, **kwargs):
         kv[key] = {
             "_kind": "geo",
             "value": set(),
+            "_value": list(),
             "_sorted": False,
         }
 
@@ -56,4 +57,3 @@ async def geoadd(msg: bytes, kv: dict, *args, **kwargs):
 
     zmsg = [msg[0], msg[1], score, plc]
     return await zadd(zmsg, kv)
-    
