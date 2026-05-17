@@ -1131,22 +1131,46 @@ async def _handle_acl_command(command: bytes, msg, ctx: HandlerContext):
         if msg[1] == b"WHOAMI":
             return await whoami(msg, kv, *args, **kwargs)
         elif msg[1] == b"GETUSER":
-            return await getuser(msg, kv, *args, **kwargs)
-        return {}, "default"
+            user = msg[2].decode() if len(msg) > 2 else "default"
+            return await getuser(msg, kv, user, *args, **kwargs)
+        elif msg[1] == b"SETUSER":
+            user = msg[2].decode()
+            pawd = msg[3].decode()[1:]
+            return await setpass(msg, kv, user, pawd)
+        return {}, RespEncoder().encode("default")
 
     async def whoami(msg: bytes, kv: dict, *args, **kwargs):
-        return {}, "default"
+        return {}, RespEncoder().encode("default")
 
-    async def getuser(msg: bytes, kv: dict, *args, **kwargs):
+    async def getuser(msg: bytes, kv: dict, user: str, *args, **kwargs):
         resp = []
-        for k, v in ctx.meta.acl["default"].items():
+        print(ctx.meta.acl[user])
+        passwds_ = ctx.meta.acl[user]["passwords"]
+        for k, v in ctx.meta.acl[user].items():
+            if passwds_ and k == "flags":
+                if "nopass" in v:
+                    v.pop(v.index("nopass"))
             resp.extend([k, v])
-        return {}, resp
+        print(resp)
+        return {}, RespEncoder().encode(resp)
+
+    async def setpass(msg: bytes, kv: dict, user: str, pawd):
+        import hashlib
+
+        data = pawd
+        # Encode the string to bytes and generate the hash
+        hash_object = hashlib.sha256(data.encode())
+        # Get the 64-character hexadecimal representation
+        hex_dig = hash_object.hexdigest()
+        passwords = ctx.meta.acl[user]["passwords"]
+        passwords.append(hex_dig)
+        ctx.meta.acl[user]["passwords"] = passwords
+
+        return {}, RespEncoder().encode("OK", hint="simple")
 
     if command is Command.ACL:
         _, resp = await acl(msg, ctx.kv)
-        print(resp)
-        return RespEncoder().encode(resp)
+        return resp
 
 
 async def _message_handler(
