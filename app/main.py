@@ -1244,6 +1244,7 @@ async def _message_handler(
         not is_aof
         and (command in {Command.AUTH} or not await callbacks.auth.has_auth())
     )
+    print(kv)
     if not is_aof and command in {Command.AUTH} or not await callbacks.auth.has_auth():
         if command in {Command.AUTH}:
             return await _handle_auth_command(command, msg, ctx)
