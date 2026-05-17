@@ -70,7 +70,7 @@ async def geopos(msg: bytes, kv: dict, *args, **kwargs):
             res.append([])
         else:
             lat, lon = decode(int(pos.decode()))
-            res.append([lat, lon])
+            res.append([lon, lat])
     return {}, res
 
 ###########################################################
