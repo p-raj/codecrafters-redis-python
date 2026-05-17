@@ -73,6 +73,36 @@ async def geopos(msg: bytes, kv: dict, *args, **kwargs):
             res.append([lon, lat])
     return {}, res
 
+async def geodist(msg: bytes, kv: dict, *args, **kwargs):
+    plc1 = msg[2]
+    plc2 = msg[3]
+    _, pos1 = await zscore([msg[0], msg[1], plc1], kv)
+    _, pos2 = await zscore([msg[0], msg[1], plc2], kv)
+    lat1, lon1 = decode(int(pos1.decode()))
+    lat2, lon2 = decode(int(pos2.decode()))
+    d = haversine(lat1, lon1, lat2, lon2)
+    return {}, str(d)
+
+###########################################################
+## UTILS
+###########################################################
+
+from math import radians, sin, cos, sqrt, asin
+
+def haversine(lat1, lon1, lat2, lon2):
+    R = 6372797.560856  # Earth radius in kilometers
+
+    dLat = radians(lat2 - lat1)
+    dLon = radians(lon2 - lon1)
+    lat1 = radians(lat1)
+    lat2 = radians(lat2)
+
+    a = sin(dLat / 2)**2 + cos(lat1) * cos(lat2) * sin(dLon / 2)**2
+    c = 2 * asin(sqrt(a))
+
+    return round((R * c), 4)
+
+
 ###########################################################
 ## UTILS
 ###########################################################

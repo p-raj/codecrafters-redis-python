@@ -36,6 +36,7 @@ from .cmd import (
     zrem,
     geoadd,
     geopos,
+    geodist,
 )
 from .rdb import read_rdb, hex_to_bin, parse_rdb
 
@@ -96,6 +97,7 @@ class Command(bytes, Enum):
     # Geo
     GEOADD = b"GEOADD"
     GEOPOS = b"GEOPOS"
+    GEODIST = b"GEODIST"
 
 
 class CommandKind(Enum):
@@ -497,6 +499,7 @@ COMMANDS = {
     Command.GEOPOS: CommandSpec(
         CommandKind.READ, lambda: ().throw(NotImplementedError), lambda x: x[1]
     ),
+    Command.GEODIST: CommandSpec(CommandKind.READ, geodist, lambda x: x[1]),
 }
 
 MAP_CALL_FN = {
@@ -530,6 +533,7 @@ REGISTERED_DISPATCH_COMMANDS = {
     Command.ZSCORE,
     Command.ZREM,
     Command.GEOADD,
+    Command.GEODIST,
 }
 
 
