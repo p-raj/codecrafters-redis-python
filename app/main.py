@@ -1142,7 +1142,10 @@ async def _message_handler(
         return await _handle_watch_command(command, msg, ctx)
 
     if command in REGISTERED_DISPATCH_COMMANDS:
-        return await _handle_registered_command(command, msg, ctx)
+        try:
+            return await _handle_registered_command(command, msg, ctx)
+        except TypeError as e:
+            return RespEncoder().encode(Error(e))
 
     if command in {Command.PING, Command.ECHO, Command.TYPE}:
         return await _handle_basic_command(command, msg, ctx)
