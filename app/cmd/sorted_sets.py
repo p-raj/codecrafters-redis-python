@@ -67,6 +67,8 @@ async def zrange(msg: bytes, kv: dict, *args, **kwargs):
         srank += len_
     if erank < 0:
         erank += len_
+    if erank > len_:
+        erank = len_
     resp = []
     for idx, val in enumerate(list_):
         if srank <= idx and idx <= erank:

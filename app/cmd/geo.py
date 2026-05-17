@@ -83,6 +83,25 @@ async def geodist(msg: bytes, kv: dict, *args, **kwargs):
     d = haversine(lat1, lon1, lat2, lon2)
     return {}, str(d)
 
+async def geosearch(msg: bytes, kv: dict, *args, **kwargs):
+    key = msg[1]
+    lat1 = float(msg[4].decode())
+    lon1 = float(msg[3].decode())
+    dist = float(msg[6].decode())
+    res = []
+
+    for plc in kv[key]["value"]:
+        print(plc)
+        _, pos1 = await zscore([msg[0], msg[1], plc], kv)
+        print(pos1)
+        if not pos1:
+            continue
+        lat2, lon2 = decode(int(pos1.decode()))
+        if haversine(lat1, lon1, lat2, lon2) <= dist:
+            res.append(plc)
+    return {}, res
+
+
 ###########################################################
 ## UTILS
 ###########################################################
@@ -106,11 +125,6 @@ def haversine(lat1, lon1, lat2, lon2):
 ###########################################################
 ## UTILS
 ###########################################################
-MIN_LATITUDE = -85.05112878
-MAX_LATITUDE = 85.05112878
-MIN_LONGITUDE = -180
-MAX_LONGITUDE = 180
-
 LATITUDE_RANGE = MAX_LATITUDE - MIN_LATITUDE
 LONGITUDE_RANGE = MAX_LONGITUDE - MIN_LONGITUDE
 
