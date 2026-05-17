@@ -34,6 +34,7 @@ from .cmd import (
     zcard,
     zscore,
     zrem,
+    geoadd,
 )
 from .rdb import read_rdb, hex_to_bin, parse_rdb
 
@@ -91,6 +92,8 @@ class Command(bytes, Enum):
     ZCARD = b"ZCARD"
     ZSCORE = b"ZSCORE"
     ZREM = b"ZREM"
+    # Geo
+    GEOADD = b"GEOADD"
 
 
 class CommandKind(Enum):
@@ -488,6 +491,7 @@ COMMANDS = {
     Command.ZCARD: CommandSpec(CommandKind.READ, zcard, lambda x: x[1]),
     Command.ZSCORE: CommandSpec(CommandKind.READ, zscore, lambda x: x[1]),
     Command.ZREM: CommandSpec(CommandKind.WRITE, zrem, lambda x: x[1]),
+    Command.GEOADD: CommandSpec(CommandKind.WRITE, geoadd, lambda x: x[1]),
 }
 
 MAP_CALL_FN = {
@@ -520,6 +524,7 @@ REGISTERED_DISPATCH_COMMANDS = {
     Command.ZCARD,
     Command.ZSCORE,
     Command.ZREM,
+    Command.GEOADD,
 }
 
 
