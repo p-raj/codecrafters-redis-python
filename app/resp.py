@@ -128,7 +128,6 @@ class RespEncoder:
                 _s = f"${len(data)}\r\n{data.decode()}\r\n"
             self.buffer.write(_s.encode())
         elif isinstance(data, float):
-            print(data, hint)
             if hint == "bulk":
                 _s = self._encode(str(data))
             else:
@@ -162,5 +161,4 @@ class RespEncoder:
         elif data is None:
             self.buffer.write(b"$-1\r\n")
         else:
-            print(data)
             raise NotImplementedError

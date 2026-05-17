@@ -1,3 +1,6 @@
+from app.store import VALUE, ValueKind, entry_kind
+
+
 def _get_stream_by_key(key: bytes, tuples: tuple(bytes, list[bytes])) -> list[bytes]:
     for k, v in tuples:
         if k == key:
@@ -28,14 +31,14 @@ async def xread(
     # msg[2] == some_key
     streams = {}
     for k, v in kv.items():
-        if kv[k].get("_kind") != "stream":
+        if entry_kind(v) != ValueKind.STREAM.value:
             continue
         # values.append((k, kv[k].get('value', [])))
-        if not kv[k]["value"]:
+        if not kv[k][VALUE]:
             continue
         if k not in streams:
             streams[k] = list()
-        streams[k].extend(kv[k]["value"])
+        streams[k].extend(kv[k][VALUE])
 
     if not streams:
         return {}, None

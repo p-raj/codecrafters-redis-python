@@ -4,6 +4,8 @@ import asyncio
 import io
 from enum import Enum
 from loguru import logger
+from .constants import NO_EXPIRY
+from .store import scalar_record
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -230,12 +232,12 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
                 raise NotImplementedError(value_type)
         logger.debug("[NO EXPIRE][KEY]", key)
         logger.debug("[NO EXPIRE][VAL]", value)
-        kv[key] = {
-            "_kind": get_primitive_type(value),
-            "value": value,
-            "ttl": -1,
-            "_ex": "EX",
-        }
+        kv[key] = scalar_record(
+            value,
+            kind=get_primitive_type(value),
+            ttl=NO_EXPIRY,
+            expiry_unit="EX",
+        )
         debug_stream(stream)
         logger.debug("--" * 30)
         return kv
@@ -252,12 +254,12 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
                 raise NotImplementedError(value_type)
         logger.debug("[EXPIRE][KEY]", key)
         logger.debug("[EXPIRE][VAL]", value)
-        kv[key] = {
-            "_kind": get_primitive_type(value),
-            "value": value,
-            "ttl": ttl,
-            "_ex": "EX",
-        }
+        kv[key] = scalar_record(
+            value,
+            kind=get_primitive_type(value),
+            ttl=ttl,
+            expiry_unit="EX",
+        )
         debug_stream(stream)
         logger.debug("--" * 30)
         return kv
@@ -274,12 +276,12 @@ async def parse_rdb(directory=BASE_DIR, filename="rdb.hex"):
                 raise NotImplementedError(value_type)
         logger.debug("[MS EXPIRE][KEY]", key)
         logger.debug("[MS EXPIRE][VAL]", value)
-        kv[key] = {
-            "_kind": get_primitive_type(value),
-            "value": value,
-            "ttl": ttl / 1000.0,
-            "_ex": "PX",
-        }
+        kv[key] = scalar_record(
+            value,
+            kind=get_primitive_type(value),
+            ttl=ttl / 1000.0,
+            expiry_unit="PX",
+        )
         debug_stream(stream)
         logger.debug("--" * 30)
         return kv

@@ -1,8 +1,11 @@
+from app.store import VALUE
+
+
 async def xrange_(msg: bytes, kv: dict, *args, **kwargs) -> list | None:
     key = msg[1]
     if key not in kv:
         return None
-    values = kv[key]["value"]
+    values = kv[key][VALUE]
     if not values:
         return key, None
 

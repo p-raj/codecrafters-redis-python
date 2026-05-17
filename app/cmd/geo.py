@@ -1,6 +1,7 @@
 from .sorted_sets import zadd, zscore
 
 from typing import Final
+from app.store import VALUE, geo_record
 
 
 MIN_LATITUDE: Final = -85.05112878
@@ -36,12 +37,7 @@ async def geoadd(msg: bytes, kv: dict, *args, **kwargs):
     # GEOADD places -0.0884948 51.506479 "London"
     key = msg[1]
     if key not in kv:
-        kv[key] = {
-            "_kind": "geo",
-            "value": set(),
-            "_value": list(),
-            "_sorted": False,
-        }
+        kv[key] = geo_record()
 
     lon = msg[2]
     lat = msg[3]
@@ -90,10 +86,8 @@ async def geosearch(msg: bytes, kv: dict, *args, **kwargs):
     dist = float(msg[6].decode())
     res = []
 
-    for plc in kv[key]["value"]:
-        print(plc)
+    for plc in kv[key][VALUE]:
         _, pos1 = await zscore([msg[0], msg[1], plc], kv)
-        print(pos1)
         if not pos1:
             continue
         lat2, lon2 = decode(int(pos1.decode()))

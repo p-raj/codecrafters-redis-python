@@ -1,4 +1,6 @@
 from app.utils.literal_eval import get_primitive_type
+from app.constants import NO_EXPIRY
+from app.store import scalar_record
 
 
 async def setk(msg: bytes, kv: dict, now: float, *args, **kwargs):
@@ -13,12 +15,11 @@ async def setk(msg: bytes, kv: dict, now: float, *args, **kwargs):
         timeout = msg[4]
     if ex == b"PX":
         timeout = timeout / 1000
-    ttl = now + timeout + 0.1 if ex else -1
-    kv[key] = {
-        # TODO: add support for int, float, big numbers
-        "_kind": get_primitive_type(v),
-        "value": v,
-        "ttl": ttl,
-        "_ex": ex,
-    }
+    ttl = now + timeout + 0.1 if ex else NO_EXPIRY
+    kv[key] = scalar_record(
+        v,
+        kind=get_primitive_type(v),
+        ttl=ttl,
+        expiry_unit=ex,
+    )
     return {key: kv[key]}, "OK"

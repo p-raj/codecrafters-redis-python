@@ -1,3 +1,6 @@
+from app.store import VALUE, stream_record
+
+
 def _time_ms(now: float) -> int:
     return int(now * 1000)
 
@@ -76,9 +79,9 @@ async def xadd(msg: bytes, kv: dict, now: float) -> bytes:
     # "1526919030474-0"
     key = msg[1]
     if key not in kv:
-        kv[key] = {"_kind": "stream", "value": list()}
+        kv[key] = stream_record()
     try:
-        stream_key = _handle_stream_key(kv[key]["value"], msg[2], now)
+        stream_key = _handle_stream_key(kv[key][VALUE], msg[2], now)
     except Exception as e:
         raise e
     i = 3
@@ -86,5 +89,5 @@ async def xadd(msg: bytes, kv: dict, now: float) -> bytes:
     while i < len(msg):
         set_kv[msg[i]] = msg[i + 1]
         i += 2
-    kv[key]["value"].append((stream_key, set_kv, now))
+    kv[key][VALUE].append((stream_key, set_kv, now))
     return {key: kv[key]}, stream_key

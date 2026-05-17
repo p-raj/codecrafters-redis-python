@@ -1,23 +1,24 @@
 import ast
-from typing import Literal
+
+from app.store import ValueKind
 
 
-def get_primitive_type(v: bytes) -> Literal["number", "float", "string"]:
-    _kind = "string"
+def get_primitive_type(v: bytes) -> str:
+    _kind = ValueKind.STRING.value
     if isinstance(v, bytes):
         v = v.decode()
     if isinstance(v, int):
-        _kind = "number"
+        _kind = ValueKind.NUMBER.value
     if isinstance(v, float):
-        _kind = "number"
+        _kind = ValueKind.NUMBER.value
     try:
         v_ = ast.literal_eval(v)
         if isinstance(v_, int):
-            _kind = "number"
+            _kind = ValueKind.NUMBER.value
         elif isinstance(v_, float):
-            _kind = "float"
-    except Exception as e:
-        print(f"get_primitive_type | {e}")
+            _kind = ValueKind.FLOAT.value
+    except (ValueError, SyntaxError):
+        pass
     return _kind
 
 
@@ -26,8 +27,8 @@ def get_primitive_val(v: bytes | int | float) -> int | float | None:
         v = v.decode()
     try:
         return ast.literal_eval(v)
-    except Exception as e:
-        print(f"[Exception] <get_primitive_val> | {e}")
+    except (ValueError, SyntaxError):
+        return None
 
 
 def to_bytes(v: int | float) -> bytes:
