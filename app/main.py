@@ -1221,6 +1221,7 @@ async def _message_handler(
     now: float,
     callbacks: HandlerCallbacks,
     bytes_processed: int,
+    is_aof: bool = False,
 ):
     if not isinstance(msg, list):
         return
@@ -1239,7 +1240,7 @@ async def _message_handler(
         bl_xread_wait={},
     )
 
-    if command in {Command.AUTH} or not await callbacks.auth.has_auth():
+    if not is_aof and command in {Command.AUTH} or not await callbacks.auth.has_auth():
         if command in {Command.AUTH}:
             return await _handle_auth_command(command, msg, ctx)
 
@@ -1621,7 +1622,6 @@ async def main() -> None:
     # read from aof
     pending_messages = await read_from_aof(meta)
     for msg in pending_messages:
-        print(msg)
         await _message_handler(
             msg,
             kv,
@@ -1676,6 +1676,7 @@ async def main() -> None:
                 ),
             ),
             0,
+            True,
         )
 
     blpop_wait = dict()
