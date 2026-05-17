@@ -38,6 +38,7 @@ from .cmd import (
     geopos,
     geodist,
     geosearch,
+    acl,
 )
 from .rdb import read_rdb, hex_to_bin, parse_rdb
 
@@ -100,6 +101,8 @@ class Command(bytes, Enum):
     GEOPOS = b"GEOPOS"
     GEODIST = b"GEODIST"
     GEOSEARCH = b"GEOSEARCH"
+    # ACL
+    ACL = b"ACL"
 
 
 class CommandKind(Enum):
@@ -503,6 +506,7 @@ COMMANDS = {
     ),
     Command.GEODIST: CommandSpec(CommandKind.READ, geodist, lambda x: x[1]),
     Command.GEOSEARCH: CommandSpec(CommandKind.READ, geosearch, lambda x: x[1]),
+    Command.ACL: CommandSpec(CommandKind.READ, acl, lambda x: x[1]),
 }
 
 MAP_CALL_FN = {
@@ -538,6 +542,7 @@ REGISTERED_DISPATCH_COMMANDS = {
     Command.GEOADD,
     Command.GEODIST,
     Command.GEOSEARCH,
+    Command.ACL,
 }
 
 
