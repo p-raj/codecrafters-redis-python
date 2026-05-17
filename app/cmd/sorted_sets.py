@@ -1,3 +1,10 @@
+def _sorted_members(zset: dict):
+    if not zset["_sorted"]:
+        zset["_value"].sort(key=lambda item: (float(item[0]), item[1]))
+        zset["_sorted"] = True
+    return zset["_value"]
+
+
 async def zadd(msg: bytes, kv: dict, *args, **kwargs):
     # ZADD racer_scores 8.0 "Sam"
     key = msg[1]
@@ -38,11 +45,7 @@ async def zrank(msg: bytes, kv: dict, *args, **kwargs):
     if value not in set_:
         return {key: None}, None
 
-    list_ = kv[key]["_value"]
-    if not kv[key]["_sorted"]:
-        list_.sort()
-        kv[key]["_value"] = list_
-        kv[key]["_sorted"] = True
+    list_ = _sorted_members(kv[key])
     rank = 0
     while rank < len(list_) and list_[rank][1] != value:
         rank += 1
@@ -54,12 +57,7 @@ async def zrange(msg: bytes, kv: dict, *args, **kwargs):
     if key not in kv:
         return {key: None}, []
 
-    # dupe
-    list_ = kv[key]["_value"]
-    if not kv[key]["_sorted"]:
-        list_.sort()
-        kv[key]["_value"] = list_
-        kv[key]["_sorted"] = True
+    list_ = _sorted_members(kv[key])
 
     srank, erank = int(msg[2].decode()), int(msg[3].decode())
     len_ = len(list_)
