@@ -1670,6 +1670,11 @@ async def main() -> None:
                     count=async_noop,
                     publish=async_noop,
                 ),
+                auth=AuthCallbacks(
+                    login=async_noop,
+                    has_auth=async_noop,
+                    needs_auth=async_noop,
+                ),
             ),
             0,
         )
