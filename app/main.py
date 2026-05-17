@@ -102,6 +102,8 @@ class Command(bytes, Enum):
     GEOSEARCH = b"GEOSEARCH"
     # ACL
     ACL = b"ACL"
+    # AUTH
+    AUTH = b"AUTH"
 
 
 class CommandKind(Enum):
@@ -716,7 +718,7 @@ async def client_connected(
                         # process silently
                         continue
 
-                if isinstance(response, tuple):
+                if not isinstance(response, Error) and isinstance(response, tuple):
                     res, cbs = response[0], response[1]
                     if res:
                         writer.write(res)
@@ -1144,7 +1146,6 @@ async def _handle_acl_command(command: bytes, msg, ctx: HandlerContext):
 
     async def getuser(msg: bytes, kv: dict, user: str, *args, **kwargs):
         resp = []
-        print(ctx.meta.acl[user])
         passwds_ = ctx.meta.acl[user]["passwords"]
         for k, v in ctx.meta.acl[user].items():
             if passwds_ and k == "flags":
@@ -1154,23 +1155,37 @@ async def _handle_acl_command(command: bytes, msg, ctx: HandlerContext):
         print(resp)
         return {}, RespEncoder().encode(resp)
 
-    async def setpass(msg: bytes, kv: dict, user: str, pawd):
-        import hashlib
-
-        data = pawd
-        # Encode the string to bytes and generate the hash
-        hash_object = hashlib.sha256(data.encode())
-        # Get the 64-character hexadecimal representation
-        hex_dig = hash_object.hexdigest()
+    async def setpass(msg: bytes, kv: dict, user: str, pawd: str):
+        hex_dig = get_hash(pawd)
         passwords = ctx.meta.acl[user]["passwords"]
         passwords.append(hex_dig)
         ctx.meta.acl[user]["passwords"] = passwords
-
         return {}, RespEncoder().encode("OK", hint="simple")
 
     if command is Command.ACL:
         _, resp = await acl(msg, ctx.kv)
         return resp
+
+
+async def _handle_auth_command(command: bytes, msg, ctx: HandlerContext):
+    if command is Command.AUTH:
+        user = msg[1].decode()
+        pwds = msg[2].decode()
+        hex_dig = get_hash(pwds)
+        if hex_dig in ctx.meta.acl[user]["passwords"]:
+            return RespEncoder().encode("OK", hint="simple")
+        else:
+            return RespEncoder().encode(
+                Error("WRONGPASS invalid username-password pair or user is disabled.")
+            )
+
+
+def get_hash(data):
+    import hashlib
+
+    hash_object = hashlib.sha256(data.encode())
+    hex_dig = hash_object.hexdigest()
+    return hex_dig
 
 
 async def _message_handler(
@@ -1250,6 +1265,9 @@ async def _message_handler(
 
     if command in {Command.ACL}:
         return await _handle_acl_command(command, msg, ctx)
+
+    if command in {Command.AUTH}:
+        return await _handle_auth_command(command, msg, ctx)
 
 
 async def slave_bootstrap(
