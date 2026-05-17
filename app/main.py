@@ -1241,7 +1241,8 @@ async def _message_handler(
     )
 
     print(
-        not is_aof and command in {Command.AUTH} or not await callbacks.auth.has_auth()
+        not is_aof
+        and (command in {Command.AUTH} or not await callbacks.auth.has_auth())
     )
     if not is_aof and command in {Command.AUTH} or not await callbacks.auth.has_auth():
         if command in {Command.AUTH}:
