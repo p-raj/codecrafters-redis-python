@@ -195,6 +195,13 @@ class ServerChannelCallbacks:
 
 
 @dataclass(frozen=True)
+class AuthCallbacks:
+    login: Callable
+    needs_auth: Callable
+    has_auth: Callable
+
+
+@dataclass(frozen=True)
 class HandlerCallbacks:
     snap: SnapshotCallbacks
     multi: TransactionCallbacks
@@ -203,6 +210,7 @@ class HandlerCallbacks:
     rdb: RdbCallbacks
     bytes: BytesCallbacks
     channel: ChannelCallbacks
+    auth: AuthCallbacks
 
 
 @dataclass(frozen=True)
@@ -309,6 +317,7 @@ class ClientSession:
         self.client_id = uuid.uuid4().hex
         self.bytes_processed = 0
         self.channels = set()
+        self.user = "default"
 
     async def load_snapshot(self) -> dict:
         return self.snapshot
@@ -412,6 +421,16 @@ class ClientSession:
     async def publish_to_channel(self, channel, message):
         return await self.server_callbacks.channel.publish(channel, message)
 
+    async def login(self, set_auth=False):
+        if set_auth or not len(self.meta.acl[self.user]["passwords"]):
+            self.meta.acl["loggedin"][self.client_id] = self.user
+
+    async def needs_auth(self):
+        return len(self.meta.acl[self.user]["passwords"])
+
+    async def has_auth(self):
+        return bool(self.meta.acl["loggedin"].get(self.client_id))
+
     def handler_callbacks(self) -> HandlerCallbacks:
         return HandlerCallbacks(
             snap=SnapshotCallbacks(
@@ -450,6 +469,9 @@ class ClientSession:
                 list=self.list_channel,
                 count=self.count_channel,
                 publish=self.publish_to_channel,
+            ),
+            auth=AuthCallbacks(
+                login=self.login, needs_auth=self.needs_auth, has_auth=self.has_auth
             ),
         )
 
@@ -675,77 +697,84 @@ async def client_connected(
     is_slave = role is Role.SLAVE
 
     try:
-        while True:
-            if not pending_messages:
-                # client data
-                data = await reader.read(1024)
-                logger.debug("Raw request payload: {}", data)
-                if not data:
-                    logger.info("Client disconnected")
-                    break
-                parser = RespParser()
-                parser.feed(data)
-                session.bytes_processed += parser.bsize
-                pending_messages = parser.parse_all()
+        await session.handler_callbacks().auth.login()
+        if not await session.handler_callbacks().auth.has_auth():
+            writer.write(RespEncoder().encode(Error("NOAUTH Authentication required.")))
+            await writer.drain()
+        else:
+            while True:
+                if not pending_messages:
+                    # client data
+                    data = await reader.read(1024)
+                    logger.debug("Raw request payload: {}", data)
+                    if not data:
+                        logger.info("Client disconnected")
+                        break
+                    parser = RespParser()
+                    parser.feed(data)
+                    session.bytes_processed += parser.bsize
+                    pending_messages = parser.parse_all()
 
-            while pending_messages:
-                now_ = time.time()
-                # risky - align msgs
-                msg = pending_messages.pop(0)
-                logger.debug("[REQ] [PARSED]: {}", msg)
-                logger.debug("[REQ] [..KV..]: {}", kv)
+                while pending_messages:
+                    now_ = time.time()
+                    # risky - align msgs
+                    msg = pending_messages.pop(0)
+                    logger.debug("[REQ] [PARSED]: {}", msg)
+                    logger.debug("[REQ] [..KV..]: {}", kv)
 
-                response = await _message_handler(
-                    msg,
-                    kv,
-                    meta,
-                    blpop_wait,
-                    session.client_id,
-                    now_,
-                    session.handler_callbacks(),
-                    session.bytes_processed,
-                )
-                logger.debug("[RES] [ENCODE]: {}", response)
-                if not response:
-                    continue
-
-                msg_encoded = RespEncoder().encode(msg)
-                await write_to_aof(meta, msg, msg_encoded)
-
-                if is_slave and connection_type is ConnectionType.REPLICATION:
-                    command = parse_command(msg[0]) if isinstance(msg, list) else None
-                    if isinstance(msg, list) and command not in SLAVE_RESPONDS_TO:
-                        # process silently
+                    response = await _message_handler(
+                        msg,
+                        kv,
+                        meta,
+                        blpop_wait,
+                        session.client_id,
+                        now_,
+                        session.handler_callbacks(),
+                        session.bytes_processed,
+                    )
+                    logger.debug("[RES] [ENCODE]: {}", response)
+                    if not response:
                         continue
 
-                if not isinstance(response, Error) and isinstance(response, tuple):
-                    res, cbs = response[0], response[1]
-                    if res:
-                        writer.write(res)
-                        await writer.drain()
-                    for kind, cb in cbs:
-                        res = await cb()
-                        if kind == "external":
+                    msg_encoded = RespEncoder().encode(msg)
+                    await write_to_aof(meta, msg, msg_encoded)
+
+                    if is_slave and connection_type is ConnectionType.REPLICATION:
+                        command = (
+                            parse_command(msg[0]) if isinstance(msg, list) else None
+                        )
+                        if isinstance(msg, list) and command not in SLAVE_RESPONDS_TO:
+                            # process silently
+                            continue
+
+                    if not isinstance(response, Error) and isinstance(response, tuple):
+                        res, cbs = response[0], response[1]
+                        if res:
                             writer.write(res)
                             await writer.drain()
-                else:
-                    if response:
-                        writer.write(response)
-                        await writer.drain()
+                        for kind, cb in cbs:
+                            res = await cb()
+                            if kind == "external":
+                                writer.write(res)
+                                await writer.drain()
+                    else:
+                        if response:
+                            writer.write(response)
+                            await writer.drain()
 
-                if is_master and await is_broadcast_message(msg):
-                    command = parse_command(msg[0])
-                    if MAP_CALL_FN[command]["_kind"] is CommandKind.WRITE:
-                        mp = RespParser()
-                        mp.feed(msg_encoded)
-                        meta.replication.master.master_repl_offset += mp.bsize
-                    await session.broadcast_to_slaves(msg_encoded, 0)
+                    if is_master and await is_broadcast_message(msg):
+                        command = parse_command(msg[0])
+                        if MAP_CALL_FN[command]["_kind"] is CommandKind.WRITE:
+                            mp = RespParser()
+                            mp.feed(msg_encoded)
+                            meta.replication.master.master_repl_offset += mp.bsize
+                        await session.broadcast_to_slaves(msg_encoded, 0)
 
-                if is_master:
-                    logger.debug(
-                        "meta.replication.master.master_repl_offset={}",
-                        meta.replication.master.master_repl_offset,
-                    )
+                    if is_master:
+                        logger.debug(
+                            "meta.replication.master.master_repl_offset={}",
+                            meta.replication.master.master_repl_offset,
+                        )
 
     finally:
         session.multi_wait = None
@@ -1574,6 +1603,7 @@ async def main() -> None:
             slave=SlaveReplication(replica_of=args.replica_of),
         ),
         acl={
+            "loggedin": {},
             "default": {
                 "flags": ["nopass"],
                 "passwords": [],
