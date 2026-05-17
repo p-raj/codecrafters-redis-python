@@ -1,3 +1,5 @@
+from .sorted_sets import zadd
+
 from typing import Final
 
 
@@ -49,5 +51,9 @@ async def geoadd(msg: bytes, kv: dict, *args, **kwargs):
     if not _valid_lat(lat) or not _valid_lon(lon):
         raise TypeError(f"ERR invalid longitude,latitude pair {lat.decode()},{lon.decode()}")
 
-    kv[key]["value"].add((plc, lat, lon))
-    return {key: kv[key]}, 1
+    score = b'0'
+    # ZADD racer_scores 8.0 "Sam"
+
+    zmsg = [msg[0], msg[1], score, plc]
+    return await zadd(zmsg, kv)
+    
