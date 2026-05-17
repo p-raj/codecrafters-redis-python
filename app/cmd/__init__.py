@@ -13,4 +13,3 @@ from .multi import multi
 from .keys import keys
 from .sorted_sets import zadd, zrank, zrange, zcard, zscore, zrem
 from .geo import geoadd, geopos, geodist, geosearch
-from .acl import acl, whoami

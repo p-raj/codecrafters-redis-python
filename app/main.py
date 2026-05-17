@@ -38,7 +38,6 @@ from .cmd import (
     geopos,
     geodist,
     geosearch,
-    acl,
 )
 from .rdb import read_rdb, hex_to_bin, parse_rdb
 
@@ -258,6 +257,7 @@ class ConfigMeta:
 class ServerMeta:
     config: ConfigMeta
     replication: ReplicationMeta
+    acl: dict
 
 
 @dataclass
@@ -506,7 +506,6 @@ COMMANDS = {
     ),
     Command.GEODIST: CommandSpec(CommandKind.READ, geodist, lambda x: x[1]),
     Command.GEOSEARCH: CommandSpec(CommandKind.READ, geosearch, lambda x: x[1]),
-    Command.ACL: CommandSpec(CommandKind.READ, acl, lambda x: x[1]),
 }
 
 MAP_CALL_FN = {
@@ -542,7 +541,6 @@ REGISTERED_DISPATCH_COMMANDS = {
     Command.GEOADD,
     Command.GEODIST,
     Command.GEOSEARCH,
-    Command.ACL,
 }
 
 
@@ -1128,6 +1126,26 @@ async def _handle_geo_command(command: bytes, msg, ctx: HandlerContext):
     return RespEncoder().encode(responses, multi_hints=True)
 
 
+async def _handle_acl_command(command: bytes, msg, ctx: HandlerContext):
+    async def acl(msg: bytes, kv: dict, *args, **kwargs):
+        if msg[1] == b"WHOAMI":
+            return await whoami(msg, kv, *args, **kwargs)
+        elif msg[1] == b"GETUSER":
+            return await getuser(msg, kv, *args, **kwargs)
+        return {}, "default"
+
+    async def whoami(msg: bytes, kv: dict, *args, **kwargs):
+        return {}, "default"
+
+    async def getuser(msg: bytes, kv: dict, *args, **kwargs):
+        return {}, ["flags", ctx.meta.acl["default"]["flags"]]
+
+    if command is Command.ACL:
+        _, resp = await acl(msg, ctx.kv)
+        print(resp)
+        return RespEncoder().encode(resp)
+
+
 async def _message_handler(
     msg,
     kv: dict,
@@ -1202,6 +1220,9 @@ async def _message_handler(
 
     if command in {Command.GEOPOS}:
         return await _handle_geo_command(command, msg, ctx)
+
+    if command in {Command.ACL}:
+        return await _handle_acl_command(command, msg, ctx)
 
 
 async def slave_bootstrap(
@@ -1507,6 +1528,11 @@ async def main() -> None:
             ),
             slave=SlaveReplication(replica_of=args.replica_of),
         ),
+        acl={
+            "default": {
+                "flags": ["nopass"],
+            },
+        },
     )
 
     # read RDB
