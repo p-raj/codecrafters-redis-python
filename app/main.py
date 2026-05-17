@@ -1240,9 +1240,9 @@ async def _message_handler(
         bl_xread_wait={},
     )
 
-    print(is_aof, not is_aof)
-    print(command in {Command.AUTH})
-    print(not await callbacks.auth.has_auth())
+    print(
+        not is_aof and command in {Command.AUTH} or not await callbacks.auth.has_auth()
+    )
     if not is_aof and command in {Command.AUTH} or not await callbacks.auth.has_auth():
         if command in {Command.AUTH}:
             return await _handle_auth_command(command, msg, ctx)
