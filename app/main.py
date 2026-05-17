@@ -1138,7 +1138,10 @@ async def _handle_acl_command(command: bytes, msg, ctx: HandlerContext):
         return {}, "default"
 
     async def getuser(msg: bytes, kv: dict, *args, **kwargs):
-        return {}, ["flags", ctx.meta.acl["default"]["flags"]]
+        resp = []
+        for k, v in ctx.meta.acl["default"].items():
+            resp.extend([k, v])
+        return {}, resp
 
     if command is Command.ACL:
         _, resp = await acl(msg, ctx.kv)
@@ -1531,6 +1534,7 @@ async def main() -> None:
         acl={
             "default": {
                 "flags": ["nopass"],
+                "passwords": [],
             },
         },
     )
