@@ -1,0 +1,27 @@
+[package]
+name = "cc-redis"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of the Python Redis-compatible server (see PLAN.md for the full feature/quirk inventory)"
+
+# Dependency philosophy (see PLAN.md §2.1):
+#   - tokio   : the async runtime (mirrors Python's asyncio)
+#   - bytes   : cheap byte buffers for RESP payloads and keys
+#   - indexmap: insertion-ordered HashMap (Python dicts are insertion-ordered;
+#               KEYS/XREAD depend on that ordering for byte-parity)
+#   - parking_lot: lock guards without poisoning. We never hold these guards
+#               across an .await (documented rule), so sync locks are safe
+#               and simpler than tokio locks for short critical sections.
+#   - sha2    : SHA-256 for AUTH/ACL password hashing (mirrors hashlib.sha256)
+#   - regex   : KEYS pattern matching (mirrors Python's re.match semantics)
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+bytes = "1"
+indexmap = "2"
+parking_lot = "0.12"
+sha2 = "0.10"
+regex = "1"
+
+[profile.release]
+# Small binaries make the parity harness easier to ship around.
+opt-level = 2
